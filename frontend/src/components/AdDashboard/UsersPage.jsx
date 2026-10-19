@@ -90,6 +90,7 @@ export default function UsersPage({ residentialUnitId, unitName = '', onCreateUs
       str_meeting_type: meeting.str_meeting_type,
       str_description: meeting.str_description,
       bln_allow_delegates: meeting.bln_allow_delegates,
+      bln_cloud_recording: meeting.bln_cloud_recording,
     }))
     : [];
 

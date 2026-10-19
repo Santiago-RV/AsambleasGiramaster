@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings
 from typing import List
+from urllib.parse import quote
 
 class Settings(BaseSettings):
   # COnfiguracion Basica
@@ -53,9 +54,13 @@ class Settings(BaseSettings):
   # Redis (para caché y sesiones)
   REDIS_HOST: str = "localhost"
   REDIS_PORT: int = 6379
+  REDIS_PASSWORD: str = ""
+  REDIS_DB: int = 0
   @property
   def REDIS_URL(self) -> str:
-    return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}"
+    # La password se codifica porque puede traer caracteres reservados (@ : / #)
+    auth = f":{quote(self.REDIS_PASSWORD, safe='')}@" if self.REDIS_PASSWORD else ""
+    return f"redis://{auth}{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
   REDIS_CACHE_TTL: int = 60 * 60 * 1
   REDIS_SESSION_TTL: int = 60 * 60 * 24 * 7
 

@@ -251,6 +251,7 @@ def send_bulk_emails(self, resident_ids: List[int], unit_id: int, task_id: str, 
                         user_email=data_user.str_email,
                         phone=data_user.str_phone,
                         auto_login_url=auto_login_url,
+                        login_url=f"{frontend_url.rstrip('/')}/login" if frontend_url else None,
                         support_name=support_data.get("str_support_name") if support_data else None,
                         support_email=support_data.get("str_support_email") if support_data else None,
                         support_phone=support_data.get("str_support_phone") if support_data else None,
@@ -389,11 +390,15 @@ def send_meeting_invitations(self, meeting_id: int, task_id: str, frontend_url: 
         from app.services.simple_auto_login_service import SimpleAutoLoginService
         from jinja2 import Template
         
+        # El dominio público configurado manda sobre el origin del navegador del
+        # admin (puede ser localhost, una IP interna o un dominio de staging)
+        base_frontend_url = (settings.FRONTEND_URL or frontend_url or "").rstrip("/")
+
         engine = create_async_engine(settings.ASYNC_DATABASE_URL, echo=False, pool_pre_ping=True)
         async_session_maker = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-        
+
         r = await aioredis.from_url(settings.REDIS_URL)
-        
+
         async with async_session_maker() as db:
             query = select(MeetingModel).where(MeetingModel.id == meeting_id)
             result = await db.execute(query)
@@ -475,27 +480,29 @@ def send_meeting_invitations(self, meeting_id: int, task_id: str, frontend_url: 
                     )
                     notifications_map[user.id] = notification.id
 
-                    meeting_expiration_hours = settings.QR_INDIVIDUAL_EXPIRATION_HOURS
+                    meeting_expiration_hours = auto_login_service.meeting_link_expiration_hours(meeting)
                     auto_login_token = auto_login_service.generate_auto_login_token(
                         username=user.str_username,
                         expiration_hours=meeting_expiration_hours,
                         meeting_id=meeting_id if meeting.str_modality == "presencial" else None
                     )
 
-                    # Persistir el token en BD para que el endpoint de auto-login lo valide
+                    # Persistir el token en BD para que el endpoint de auto-login lo valide.
+                    # Si no queda registrado, el link respondería 410: no se envía.
+                    token_registered = False
                     try:
-                        await auto_login_service.register_issued_token(
+                        token_registered = bool(await auto_login_service.register_issued_token(
                             db, auto_login_token, user.id
-                        )
+                        ))
                     except Exception as token_err:
                         logger.warning(f"Error guardando token de auto-login: {token_err}")
                         await db.rollback()
 
                     auto_login_url = None
-                    if auto_login_token:
-                        if not frontend_url:
+                    if auto_login_token and token_registered:
+                        if not base_frontend_url:
                             raise ValueError("frontend_url es requerido para generar URL de auto-login")
-                        auto_login_url = f"{frontend_url}/auto-login/{auto_login_token}"
+                        auto_login_url = f"{base_frontend_url}/auto-login/{auto_login_token}"
 
                     html_content = template.render(
                         user_name=f"{data_user.str_firstname} {data_user.str_lastname}",
@@ -933,6 +940,7 @@ def send_single_credential_email(
                     phone=data_user.str_phone,
                     current_year=str(colombia_now().year),
                     auto_login_url=auto_login_url,
+                    login_url=f"{frontend_url.rstrip('/')}/login" if frontend_url else None,
                     support_name=support_data.get("str_support_name") if support_data else None,
                     support_email=support_data.get("str_support_email") if support_data else None,
                     support_phone=support_data.get("str_support_phone") if support_data else None,

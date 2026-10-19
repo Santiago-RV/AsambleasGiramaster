@@ -5,8 +5,8 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# Build (NO ignorar dist porque lo necesitamos para Docker)
-# dist/
+# Build (dist se compila dentro de la imagen, no se copia del host)
+dist/
 build/
 
 # Environment files

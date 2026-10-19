@@ -8,26 +8,23 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-    gcc \
-    libmariadb-dev \
-    && rm -rf /var/lib/apt/lists/*
-
+# Sin toolchain de compilacion: PyMySQL/aiomysql son Python puro y el resto de
+# dependencias resuelve con wheels manylinux. --only-binary falla ruidosamente
+# si alguna vez entra un paquete que pretenda compilar.
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 
 COPY . .
 
 RUN mkdir -p /app/logs && chmod 755 /app/logs
 
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
 RUN useradd -m -u 1000 appuser && \
     chown -R appuser:appuser /app
 USER appuser
-
-COPY --chown=appuser:appuser docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
 
 EXPOSE 8000
 

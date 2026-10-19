@@ -48,3 +48,4 @@ secret.yaml
 package-lock.json
 pnpm-lock.yaml
 CLAUDE.md
+mise.toml

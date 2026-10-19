@@ -156,7 +156,8 @@ class MeetingService:
         user_id: int,
         zoom_account_id: Optional[int] = None,
         modality: str = "virtual",
-        frontend_url: str = None
+        frontend_url: str = None,
+        cloud_recording: bool = True
     ) -> MeetingModel:
         """
         Crea una nueva reunión y genera la reunión en Zoom usando la API real.
@@ -253,7 +254,8 @@ class MeetingService:
                         start_time=schedule_date,
                         duration=zoom_duration,
                         agenda=description,
-                        timezone="America/Bogota"
+                        timezone="America/Bogota",
+                        cloud_recording=cloud_recording
                     )
 
                     # Extraer información de la reunión creada
@@ -313,6 +315,7 @@ class MeetingService:
                 int_zoom_account_id=resolved_zoom_account_id,
                 str_modality=modality,
                 bln_allow_delegates=allow_delegates,
+                bln_cloud_recording=bool(cloud_recording and modality == "virtual" and zoom_meeting_id),
                 str_status="Programada",
                 bln_quorum_reached=False,
                 int_total_invitated=total_copropietarios,
@@ -434,7 +437,8 @@ class MeetingService:
         estimated_duration: Optional[int] = None,
         allow_delegates: Optional[bool] = None,
         status: Optional[str] = None,
-        user_id: int = None
+        user_id: int = None,
+        cloud_recording: Optional[bool] = None
     ) -> MeetingModel:
         """Actualiza una reunión existente"""
         try:
@@ -473,6 +477,29 @@ class MeetingService:
                 meeting.int_estimated_duration = estimated_duration
             if allow_delegates is not None:
                 meeting.bln_allow_delegates = allow_delegates
+
+            # La grabación la dispara Zoom: el cambio se aplica allá antes de persistirlo
+            if (
+                cloud_recording is not None
+                and cloud_recording != bool(meeting.bln_cloud_recording)
+                and meeting.str_modality == "virtual"
+                and meeting.int_zoom_meeting_id
+            ):
+                from app.api.v1.endpoints.zoom_endpoint import _get_oauth_credentials_from_db
+
+                oauth_credentials = await _get_oauth_credentials_from_db(self.db, meeting.int_zoom_account_id)
+                if oauth_credentials:
+                    zoom_api = ZoomAPIService(credentials=oauth_credentials)
+                else:
+                    zoom_api = ZoomAPIService(self.db)
+                try:
+                    await zoom_api.set_auto_recording(str(meeting.int_zoom_meeting_id), cloud_recording)
+                except Exception as zoom_error:
+                    raise ServiceException(
+                        message="No se pudo actualizar la grabación automática en Zoom.",
+                        details={"meeting_id": meeting_id, "original_error": str(zoom_error)}
+                    )
+                meeting.bln_cloud_recording = cloud_recording
 
             # Si cambió la fecha, siempre volver a "Programada" independientemente del estado actual
             if date_changed:

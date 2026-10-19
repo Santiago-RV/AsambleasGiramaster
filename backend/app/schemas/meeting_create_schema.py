@@ -12,6 +12,7 @@ class MeetingCreateRequest(BaseModel):
     dat_schedule_date: datetime = Field(..., description="Fecha y hora programada")
     int_estimated_duration: int = Field(default=0, ge=0, le=480, description="Duración estimada en minutos (0 = indefinida, 15-480 = con límite)")
     bln_allow_delegates: bool = Field(default=True, description="Permite delegados")
+    bln_cloud_recording: bool = Field(default=True, description="Grabar automáticamente en la nube de Zoom al iniciar (solo virtuales)")
     str_modality: str = Field(default="virtual", description="Modalidad de la reunion: 'virtual' o 'presencial'")
     int_zoom_account_id: Optional[int] = Field(None, ge=1, le=3, description="ID de la cuenta Zoom a usar (1-3). Si no se especifica, usa la primera disponible. Solo aplica para reuniones virtuales")
     frontend_url: Optional[str] = Field(None, description="URL base del frontend para construir auto-login URL")
@@ -47,6 +48,7 @@ class MeetingResponse(BaseModel):
     int_zoom_account_id: Optional[int]
     str_modality: str
     bln_allow_delegates: bool
+    bln_cloud_recording: bool = False
     str_status: str
     bln_quorum_reached: bool
     int_total_invitated: int
@@ -71,5 +73,6 @@ class MeetingUpdateRequest(BaseModel):
     dat_schedule_date: Optional[datetime] = Field(None, description="Fecha y hora programada")
     int_estimated_duration: Optional[int] = Field(None, ge=0, le=480, description="Duración estimada en minutos (0 = indefinida)")
     bln_allow_delegates: Optional[bool] = Field(None, description="Permite delegados")
+    bln_cloud_recording: Optional[bool] = Field(None, description="Grabar automáticamente en la nube de Zoom al iniciar")
     str_status: Optional[str] = Field(None, description="Estado de la reunión")
 

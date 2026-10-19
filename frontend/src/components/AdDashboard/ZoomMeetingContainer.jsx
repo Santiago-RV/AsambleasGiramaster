@@ -5,7 +5,7 @@ import { Loader2, AlertTriangle, Lightbulb, BarChart3, RefreshCw, CheckCircle } 
 import Swal from 'sweetalert2';
 import axiosInstance from '../../services/api/axiosconfig';
 import { MeetingService } from '../../services/api/MeetingService';
-import ZoomPollsPanel from './ZoomPollsPanel';
+import MeetingPollsPanel from './MeetingPollsPanel';
 
 // NO precargar aquí para evitar que los estilos se carguen globalmente
 // ZoomMtg.preLoadWasm();
@@ -94,11 +94,9 @@ const ZoomMeetingContainer = ({
 			// Generar firma (role: 1 para anfitriones/administradores)
 			// sdkKey y signature vienen del mismo endpoint para garantizar que coincidan
 			// zak: token del anfitrión necesario para INICIAR la reunión como host
+			// Si el backend no consigue el ZAK responde 503: entrar sin él dejaría
+			// al anfitrión como simple participante, sin grabación ni controles.
 			const { signature, sdkKey, zak } = await generateSignature(meetingNumber);
-
-			if (!zak) {
-				console.warn('⚠️ No se recibió ZAK del anfitrión. El administrador podría quedar en sala de espera.');
-			}
 
 			console.log('🔵 Iniciando Zoom SDK Web...');
 			setLoadingMessage('Cargando sala de reunión...');
@@ -310,7 +308,10 @@ const ZoomMeetingContainer = ({
 			}
 		} catch (error) {
 			console.error('❌ Error generando firma:', error);
-			throw error;
+			// El backend responde con {success, message, error_code}; sin esto el
+			// usuario solo vería "Request failed with status code 503".
+			const detalle = error.response?.data?.message || error.response?.data?.detail;
+			throw detalle ? new Error(detalle) : error;
 		}
 	};
 
@@ -482,7 +483,7 @@ const ZoomMeetingContainer = ({
 			)}
 
 			{/* Panel lateral de gestión */}
-			<ZoomPollsPanel
+			<MeetingPollsPanel
 				meetingData={meetingData}
 				isOpen={showPollPanel}
 				onClose={() => setShowPollPanel(false)}

@@ -38,6 +38,7 @@ const MeetingModal = ({ isOpen, onClose, onSubmit, isSubmitting, meetingMode = '
 			str_meeting_type: 'Ordinaria',
 			dat_schedule_start: '',
 			bln_allow_delegates: true,
+			bln_cloud_recording: true,
 			int_zoom_account_id: '',
 		},
 	});
@@ -109,6 +110,7 @@ const MeetingModal = ({ isOpen, onClose, onSubmit, isSubmitting, meetingMode = '
 				str_meeting_type: meetingToEdit.str_meeting_type || meetingToEdit.tipo || 'Ordinaria',
 				dat_schedule_start: fecha ? `${fecha}T${hora || '00:00'}` : '',
 				bln_allow_delegates: meetingToEdit.bln_allow_delegates ?? meetingToEdit.delegados ?? true,
+				bln_cloud_recording: meetingToEdit.bln_cloud_recording ?? false,
 				int_zoom_account_id: meetingToEdit.int_zoom_account_id || '',
 			});
 		} else {
@@ -118,6 +120,7 @@ const MeetingModal = ({ isOpen, onClose, onSubmit, isSubmitting, meetingMode = '
 				str_meeting_type: 'Ordinaria',
 				dat_schedule_start: '',
 				bln_allow_delegates: true,
+				bln_cloud_recording: true,
 				int_zoom_account_id: '',
 			});
 		}
@@ -498,6 +501,25 @@ const MeetingModal = ({ isOpen, onClose, onSubmit, isSubmitting, meetingMode = '
 								</span>
 							</div>
 						</label>
+
+						{/* Grabacion automatica en la nube (solo virtual) */}
+						{isVirtual && (
+							<label className="flex items-start gap-3 p-4 bg-white border-2 border-gray-300 rounded-lg cursor-pointer hover:border-purple-400 hover:bg-purple-50 transition-all">
+								<input
+									type="checkbox"
+									{...register('bln_cloud_recording')}
+									className="w-5 h-5 text-purple-600 border-gray-300 rounded focus:ring-purple-500 focus:ring-2 mt-0.5 cursor-pointer"
+								/>
+								<div className="flex-1">
+									<span className="font-semibold text-gray-800 block text-sm">
+										Grabar automaticamente en la nube
+									</span>
+									<span className="text-xs text-gray-600">
+										La grabacion de Zoom inicia sola al comenzar la reunion (requiere cuenta Zoom con plan de pago)
+									</span>
+								</div>
+							</label>
+						)}
 
 						{/* Info de duracion */}
 						<div className="bg-amber-50 border border-amber-200 rounded-lg p-3">

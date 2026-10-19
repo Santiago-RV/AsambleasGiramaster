@@ -7,6 +7,54 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+### Añadido
+
+#### 2026-10-19 - Grabación automática en la nube desde la creación de la reunión
+
+- Nuevo check **"Grabar automáticamente en la nube"** en `MeetingModal` (admin y superadmin, solo reuniones virtuales), marcado por defecto. La reunión se crea en Zoom con `auto_recording: "cloud"` y la grabación arranca sola al iniciarla.
+- Nueva columna `tbl_meetings.bln_cloud_recording`; migración `backend/migrations/add_cloud_recording_to_meetings.sql` (**aplicar antes de desplegar el backend**).
+- Al editar, el cambio se sincroniza con Zoom vía `ZoomAPIService.set_auto_recording` (`PATCH /meetings/{id}`); si Zoom lo rechaza, la edición falla y no se guarda.
+- Requiere cuenta Zoom licenciada con cloud recording habilitado (verificable con `backend/test/diag_zoom_host_capabilities.py`).
+- Fix: `tbl_meetings.str_zoom_start_url` pasa de `VARCHAR(500)` a `TEXT`. El `start_url` lleva el ZAK embebido y ya supera los 500 caracteres, lo que rompía la creación con `1406 Data too long`. Migración `backend/migrations/widen_zoom_start_url.sql` (**aplicar también en producción**).
+
+#### 2026-09-11 - Diagnóstico de capacidades de anfitrión en Zoom
+
+- Nuevo `backend/test/diag_zoom_host_capabilities.py`: por **cada cuenta Zoom configurada** informa tipo de plan (`GET /users/me`), si cloud recording y encuestas están habilitados (`GET /users/me/settings`) y si el ZAK del anfitrión se obtiene (`GET /users/me/token?type=zak`), mostrando el error crudo de Zoom cuando falla. Con un `meeting_id` como argumento indica además qué cuenta tiene asignada esa reunión.
+- Es la forma de responder "¿puede aparecer el botón de grabar?" en un sistema **multi-cuenta**, donde una cuenta puede ser licenciada y otra no.
+- Nuevo `docs/ZOOM_SDK_LIMITS.md` con los límites del Meeting SDK Web que hasta ahora no estaban escritos en ningún lado: solo graba en la nube (nunca local), no permite crear encuestas, y exige el ZAK —con el scope `user:read:token`— para que el usuario sea realmente anfitrión.
+
+### Cambiado
+
+#### 2026-09-11 - Corte del bundle por rutas y `chart.js` fuera de la carga inicial
+
+- El chunk inicial superaba los 500 kB porque `App.jsx` importaba estáticamente los tres dashboards, aunque cada usuario entra a uno solo.
+  - **`frontend/src/App.jsx`**: `HomeSA`, `AdDashboard`, `CoDashboard`, `PresencialVotingPage` y `NotFound` pasan a `React.lazy` bajo un `Suspense` con spinner. `Login` y `AutoLogin` quedan estáticos por ser la puerta de entrada.
+  - **`frontend/src/components/AdDashboard/AttendanceGraphics.jsx`**: `chart.js/auto` se importaba de forma estática mientras `PollGraphics` y `ParticipationChart` ya lo hacían dinámico; como cuelga de `ReunionEnCursoTab`, arrastraba `vendor-charts` a la carga inicial. Ahora usa el mismo patrón dinámico con guard de `mounted`.
+- Zoom SDK, ExcelJS y jsPDF ya se importaban dinámicamente en todos sus usos; sus chunks siguen superando los 500 kB por tamaño propio, pero solo se descargan cuando hacen falta.
+
+#### 2026-09-11 - `ZoomPollsPanel` renombrado a `MeetingPollsPanel`
+
+- El nombre hacía pensar que eran las encuestas nativas de Zoom; el componente usa el `PollService` de la app, no `ZoomMtg`. Se documenta en el propio archivo por qué la votación no usa las encuestas de Zoom: no soportan voto ponderado por coeficiente ni cómputo de cuórum.
+
+### Corregido
+
+#### 2026-09-11 - El anfitrión entraba a Zoom sin privilegios y sin avisar
+
+- **Problema**: `_get_host_zak()` atrapaba toda excepción y devolvía `None`; el endpoint respondía 200 con `zak: null` y el frontend entraba igual con `zak: ''`. El resultado es que el Super Administrador quedaba como **participante** —sin grabación, sin encuestas, sin ningún control de anfitrión— y el único rastro era un `console.warn`.
+- **Causa real detectada con el nuevo diagnóstico**: la app Server-to-Server de la cuenta principal no tiene el scope del ZAK. Zoom responde `400 code 4711 ... does not contain scopes:[user:read:token, user:read:token:admin]`.
+- **Solución** (`backend/app/api/v1/endpoints/zoom_endpoint.py`): si se pide `role: 1` y no se obtiene el ZAK, se responde **503** con el detalle accionable en vez de entregar una firma inútil. Se agrega `except HTTPException: raise` para que el `except Exception` genérico no lo degrade a 500, y se loguea como warning cuando llega `role: 1` sin `zoom_account_id` (ahí el ZAK se resuelve con la primera cuenta, que puede no ser la de la reunión).
+- **Frontend** (`ZoomMeetingContainer.jsx`): `generateSignature` propaga el `message` del backend, así el usuario ve el motivo real y no "Request failed with status code 503".
+
+#### 2026-09-11 - Escalada de privilegios en `/zoom/generate-signature`
+
+- **Problema**: el handler no recibía `current_user` (el router solo exigía estar autenticado). Cualquier usuario con token válido —un copropietario— podía enviar `role: 1` y recibir firma de anfitrión **y el ZAK del dueño de la cuenta Zoom**, con lo que podía tomar control de cualquier reunión.
+- **Solución**: se inyecta `get_current_user_obj` y se exige `int_id_rol in [1, 2]` cuando `role == 1`, replicando el patrón de `_check_admin_permissions`. `role: 0` sigue abierto a cualquier usuario autenticado.
+
+#### 2026-09-11 - El botón "Copiar enlace" del QR nunca funcionaba
+
+- **Problema**: `navigator.clipboard` solo existe en contextos seguros (HTTPS o `localhost`). La app se sirve en `http://devstar:5173`, así que la API venía `undefined` y `QRCodeModal.jsx` lanzaba `TypeError` antes de copiar, cayendo siempre al mensaje "No se pudo copiar el enlace".
+- **Solución**: nuevo `frontend/src/utils/clipboard.js` con `copyToClipboard()`, que intenta la API nativa y cae a un `textarea` temporal con `document.execCommand('copy')`, funcional sobre HTTP. Si ambas fallan, el modal muestra el enlace en un campo ya seleccionado para copiarlo a mano.
+
 ## [1.1.0] - 2026-09-11
 
 ### Añadido

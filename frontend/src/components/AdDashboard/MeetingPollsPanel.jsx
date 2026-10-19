@@ -44,7 +44,16 @@ const getStatusBadge = (status) => {
 	);
 };
 
-export default function ZoomPollsPanel({ meetingData, isOpen, onClose }) {
+/**
+ * Panel de encuestas de la ASAMBLEA, no las encuestas nativas de Zoom.
+ *
+ * El Meeting SDK Web no permite crear encuestas (solo lanzar las que ya
+ * existen en la reunión), y las de Zoom no soportan voto ponderado por
+ * coeficiente ni cómputo de cuórum, que es lo que exige una asamblea.
+ * Por eso la votación vive en la app (PollService) y este panel se monta
+ * por encima del cliente de Zoom vía portal.
+ */
+export default function MeetingPollsPanel({ meetingData, isOpen, onClose }) {
 	const [activeTab, setActiveTab] = useState('gestion');
 	const [showCreateForm, setShowCreateForm] = useState(false);
 	const [selectedPoll, setSelectedPoll] = useState(null);

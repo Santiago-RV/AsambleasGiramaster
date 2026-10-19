@@ -205,6 +205,41 @@ class ZoomAPIService:
             logger.error(f"Error al obtener start_url de la reunión: {str(e)}")
             raise
 
+    async def set_auto_recording(self, meeting_id: str, enabled: bool) -> None:
+        """
+        Activa o desactiva la grabación automática en la nube de una reunión existente.
+
+        Args:
+            meeting_id: ID numérico de la reunión de Zoom.
+            enabled: True = auto_recording "cloud", False = "none".
+
+        Raises:
+            Exception: Si Zoom rechaza la actualización.
+        """
+        try:
+            await self._ensure_credentials_loaded()
+            token = await self._get_access_token()
+
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json"
+            }
+
+            url = f"{self.BASE_URL}/meetings/{meeting_id}"
+            payload = {"settings": {"auto_recording": "cloud" if enabled else "none"}}
+
+            logger.info(f"Actualizando auto_recording de la reunión {meeting_id} -> {payload['settings']['auto_recording']}")
+            response = requests.patch(url, json=payload, headers=headers, timeout=30)
+
+            if response.status_code != 204:
+                error_msg = f"Error al actualizar auto_recording: {response.status_code} - {response.text}"
+                logger.error(error_msg)
+                raise Exception(error_msg)
+
+        except requests.exceptions.RequestException as e:
+            logger.error(f"Error de conexión al actualizar auto_recording: {str(e)}")
+            raise Exception(f"Error de conexión con Zoom al actualizar la grabación: {str(e)}")
+
     async def get_user_zak(self, user_id: str = "me") -> str:
         """
         Obtiene el ZAK (Zoom Access Key) del usuario anfitrión.
@@ -264,7 +299,8 @@ class ZoomAPIService:
         timezone: str = "America/Bogota",
         agenda: Optional[str] = None,
         password: Optional[str] = None,
-        user_id: str = "me"  # "me" usa el usuario por defecto de la cuenta
+        user_id: str = "me",  # "me" usa el usuario por defecto de la cuenta
+        cloud_recording: bool = False
     ) -> Dict[str, Any]:
         """
         Crea una reunión en Zoom usando la API REST con OAuth
@@ -277,6 +313,7 @@ class ZoomAPIService:
             agenda: Agenda/descripción de la reunión
             password: Contraseña de la reunión (opcional)
             user_id: ID del usuario de Zoom que crea la reunión
+            cloud_recording: Si Zoom debe iniciar la grabación en la nube al arrancar la reunión
             
         Returns:
             Dict con información de la reunión creada:
@@ -327,7 +364,8 @@ class ZoomAPIService:
                     "mute_upon_entry": False,
                     "watermark": False,
                     "audio": "both",
-                    "auto_recording": "none",
+                    # "cloud": Zoom graba solo cuando el anfitrión inicia (requiere cuenta licenciada)
+                    "auto_recording": "cloud" if cloud_recording else "none",
                     "waiting_room": False,
                     "meeting_authentication": False,
                     "approval_type": 2  # Sin aprobación necesaria

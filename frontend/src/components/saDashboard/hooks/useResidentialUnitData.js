@@ -73,6 +73,7 @@ export const useResidentialUnitData = (unitId) => {
 						str_meeting_type: reunion.str_meeting_type,
 						str_description: reunion.str_description,
 						bln_allow_delegates: reunion.bln_allow_delegates,
+						bln_cloud_recording: reunion.bln_cloud_recording,
 						int_zoom_account_id: reunion.int_zoom_account_id,
 						str_modality: reunion.str_modality,
 					};

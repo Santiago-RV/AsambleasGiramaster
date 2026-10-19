@@ -246,6 +246,12 @@ class EmailService:
                 logger.warning(f"No se encontraron usuarios para la reunión {meeting_id}")
                 return {"error": "No se encontraron usuarios"}
             
+            # Sin URL base el href quedaría "None/auto-login/..." y además se revocaría
+            # el link vigente del usuario; en ese caso el correo sale sin botón de acceso
+            base_frontend_url = (settings.FRONTEND_URL or frontend_url or "").rstrip("/")
+            if not base_frontend_url:
+                logger.warning("FRONTEND_URL no configurado: invitaciones sin link de acceso")
+
             # Cargar plantilla
             template = self._load_template("email_meeting_invitation.html")
             
@@ -289,21 +295,25 @@ class EmailService:
                     "support_name": support_data.get("str_support_name") if support_data else None,
                     "support_email": support_data.get("str_support_email") if support_data else None,
                     "support_phone": support_data.get("str_support_phone") if support_data else None,
+                    "support_whatsapp": support_data.get("str_support_whatsapp") if support_data else None,
                 }
-                
+
                 # Generar token de auto-login
                 from app.services.simple_auto_login_service import SimpleAutoLoginService
                 auto_login_service = SimpleAutoLoginService()
-                auto_login_token = auto_login_service.generate_auto_login_token(
-                    username=user.str_username,
-                    expiration_hours=settings.QR_INDIVIDUAL_EXPIRATION_HOURS
-                )
+                auto_login_token = None
+                if base_frontend_url:
+                    auto_login_token = auto_login_service.generate_auto_login_token(
+                        username=user.str_username,
+                        expiration_hours=auto_login_service.meeting_link_expiration_hours(meeting),
+                        meeting_id=meeting_id if meeting.str_modality == "presencial" else None
+                    )
                 if auto_login_token:
                     # Sin este registro el link nace muerto (410 al abrirlo)
                     await auto_login_service.register_issued_token(
                         self.db, auto_login_token, user.id
                     )
-                    template_data["auto_login_url"] = f"{frontend_url}/auto-login/{auto_login_token}"
+                    template_data["auto_login_url"] = f"{base_frontend_url}/auto-login/{auto_login_token}"
                     template_data["auto_login_token"] = auto_login_token
                     logger.info(f"Auto-login generado para {data_user.str_email}")
                 else:
@@ -596,6 +606,7 @@ class EmailService:
                 residential_unit_name=residential_unit_name,
                 user_email=to_email,
                 auto_login_url=auto_login_url,
+                login_url=f"{(settings.FRONTEND_URL or frontend_url or '').rstrip('/')}/login" if (settings.FRONTEND_URL or frontend_url) else None,
                 support_name=support_data.get("str_support_name") if support_data else None,
                 support_email=support_data.get("str_support_email") if support_data else None,
                 support_phone=support_data.get("str_support_phone") if support_data else None,

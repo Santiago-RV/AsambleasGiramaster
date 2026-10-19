@@ -156,6 +156,7 @@ const UnidadResidencialDetalles = ({ unitId, onBack, onStartMeeting, onOpenGuest
 				str_description: data.str_description || '',
 				str_meeting_type: data.str_meeting_type,
 				bln_allow_delegates: data.bln_allow_delegates,
+				bln_cloud_recording: meetingMode === 'virtual' && data.bln_cloud_recording,
 				dat_schedule_date: data.dat_schedule_start,
 			};
 			MeetingService.updateMeeting(meetingId, meetingData)
@@ -190,6 +191,7 @@ const UnidadResidencialDetalles = ({ unitId, onBack, onStartMeeting, onOpenGuest
 				str_description: data.str_description || '',
 				str_meeting_type: data.str_meeting_type,
 				bln_allow_delegates: data.bln_allow_delegates,
+				bln_cloud_recording: meetingMode === 'virtual' && data.bln_cloud_recording,
 				int_estimated_duration: 0,
 				int_meeting_leader_id: parseInt(data.int_meeting_leader_id),
 				dat_schedule_date: data.dat_schedule_start,

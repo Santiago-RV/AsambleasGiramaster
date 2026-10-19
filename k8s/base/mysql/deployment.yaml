@@ -21,7 +21,6 @@ spec:
           image: mariadb:10.11
           args:
             - --skip-innodb-read-only-compressed
-            - --innodb-flush-method=nosync
             - --innodb-buffer-pool-size=64M
             - --bind-address=0.0.0.0
           ports:

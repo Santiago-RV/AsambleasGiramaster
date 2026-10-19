@@ -20,6 +20,20 @@ class SimpleAutoLoginService:
         self.secret_key = settings.SECRET_KEY
         self.algorithm = settings.ALGORITHM
     
+    def meeting_link_expiration_hours(self, meeting) -> int:
+        """
+        Horas de vigencia de un link de invitación: como mínimo el default, y
+        si la reunión es más lejana, hasta su fin + 24h. Sin esto, una invitación
+        enviada con más de una semana de anticipación llega muerta el día de la reunión.
+        """
+        default_hours = settings.QR_INDIVIDUAL_EXPIRATION_HOURS
+        if not meeting or not meeting.dat_schedule_date:
+            return default_hours
+        duration_minutes = meeting.int_estimated_duration or 0
+        meeting_end = meeting.dat_schedule_date + timedelta(minutes=duration_minutes)
+        hours_to_end = (meeting_end - colombia_now()).total_seconds() / 3600
+        return max(default_hours, int(hours_to_end) + 24)
+
     def generate_auto_login_token(
         self,
         username: str,

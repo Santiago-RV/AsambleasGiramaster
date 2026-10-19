@@ -1,4 +1,4 @@
-﻿from sqlalchemy import Column, Integer, BigInteger, String, DateTime, Boolean, ForeignKey
+﻿from sqlalchemy import Column, Integer, BigInteger, String, Text, DateTime, Boolean, ForeignKey
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 from app.utils.timezone_utils import colombia_now
@@ -36,11 +36,12 @@ class MeetingModel(Base):
     int_meeting_leader_id = Column(Integer, nullable=False)
     int_zoom_meeting_id = Column(BigInteger, nullable=True)  # Se completa al crear en Zoom
     str_zoom_join_url = Column(String(500), nullable=True)  # Se completa al crear en Zoom
-    str_zoom_start_url = Column(String(500), nullable=True)  # Se completa al crear en Zoom
+    str_zoom_start_url = Column(Text, nullable=True)  # Lleva el ZAK embebido: su largo varía y supera 500
     str_zoom_password = Column(String(50), nullable=True)
     int_zoom_account_id = Column(Integer, nullable=True)  # ID de la cuenta Zoom usada (1-3)
     str_modality = Column(String(20), nullable=False, default="virtual")  # "virtual" o "presencial"
     bln_allow_delegates = Column(Boolean, default=True)
+    bln_cloud_recording = Column(Boolean, nullable=False, default=False)  # auto_recording "cloud" en Zoom
     str_status = Column(String(50), index=True, nullable=False, default="Programada")
     bln_quorum_reached = Column(Boolean, default=False)
     int_total_invitated = Column(Integer, nullable=False, default=0)

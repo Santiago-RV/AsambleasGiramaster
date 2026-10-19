@@ -200,7 +200,8 @@ async def create_meeting(
             user_id=1,  # TODO: Obtener el ID del usuario actual
             zoom_account_id=meeting_data.int_zoom_account_id,
             modality=meeting_data.str_modality,
-            frontend_url=meeting_data.frontend_url
+            frontend_url=meeting_data.frontend_url,
+            cloud_recording=meeting_data.bln_cloud_recording
         )
 
         meeting_data_response = MeetingResponse.from_orm(new_meeting).dict()
@@ -248,7 +249,8 @@ async def update_meeting(
             estimated_duration=meeting_data.int_estimated_duration,
             allow_delegates=meeting_data.bln_allow_delegates,
             status=meeting_data.str_status,
-            user_id=1  # TODO: Obtener el ID del usuario actual
+            user_id=1,  # TODO: Obtener el ID del usuario actual
+            cloud_recording=meeting_data.bln_cloud_recording
         )
 
         return SuccessResponse(

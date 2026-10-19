@@ -9,6 +9,8 @@ from app.schemas.zoom_schema import (
 )
 from app.services.zoom_service import ZoomService
 from app.services.system_config_service import SystemConfigService
+from app.auth.auth import get_current_user_obj
+from app.models.user_model import UserModel
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.logging_config import get_logger
@@ -146,16 +148,29 @@ async def _get_host_zak(db: AsyncSession, zoom_account_id: int = None) -> str | 
 )
 async def generate_zoom_signature(
     request: ZoomSignatureRequest,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    current_user: UserModel = Depends(get_current_user_obj)
 ):
     """
     Genera un JWT signature para el Zoom Meeting SDK
-    
+
     - **meeting_number**: Número de la reunión de Zoom (puede contener espacios o guiones)
     - **role**: Rol del usuario (0 = participante, 1 = anfitrión)
-    
+
     Retorna el signature JWT necesario para unirse a la reunión desde el frontend
     """
+    # Solo administradores pueden pedir firma de anfitrión: con role=1 se entrega
+    # además el ZAK del dueño de la cuenta Zoom, que da control total de la reunión.
+    if request.role == 1 and current_user.int_id_rol not in [1, 2]:  # 1=Super Admin, 2=Admin
+        logger.warning(
+            f"Usuario {current_user.str_username} (rol {current_user.int_id_rol}) "
+            f"intentó obtener firma de anfitrión para la reunión {request.meeting_number}"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo los administradores pueden unirse como anfitrión a una reunión."
+        )
+
     try:
         # Si se especifica zoom_account_id, cargar credenciales de esa cuenta
         zoom_credentials = None
@@ -184,11 +199,28 @@ async def generate_zoom_signature(
         # reunión. Sin el ZAK, el SDK muestra "esperando a que el anfitrión inicie".
         zak = None
         if request.role == 1:
+            if not request.zoom_account_id:
+                logger.warning(
+                    "Firma de anfitrión pedida sin zoom_account_id: el ZAK se resolverá "
+                    "con la primera cuenta configurada y puede no ser la de esta reunión."
+                )
+
             zak = await _get_host_zak(db, request.zoom_account_id)
             if not zak:
-                logger.warning(
-                    "No se obtuvo ZAK del anfitrión; el administrador podría quedar "
-                    "en sala de espera. Verifique las credenciales OAuth de la cuenta Zoom."
+                # Sin ZAK el SDK entra como participante: sin grabación, sin encuestas
+                # y en sala de espera. Es preferible fallar visible que degradar mudo.
+                logger.error(
+                    "No se obtuvo ZAK del anfitrión para la cuenta "
+                    f"{request.zoom_account_id}; no se entrega firma de host."
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=(
+                        "No se pudo obtener el token de anfitrión (ZAK) de la cuenta Zoom. "
+                        "Verifique las credenciales OAuth de la cuenta y que la app "
+                        "Server-to-Server tenga el scope 'user:read:token' "
+                        "(o 'user:read:token:admin')."
+                    )
                 )
 
         # Preparar la respuesta
@@ -208,6 +240,8 @@ async def generate_zoom_signature(
             data=response_data.dict()
         )
         
+    except HTTPException:
+        raise
     except ValueError as e:
         logger.error(f"Error de validación al generar signature: {str(e)}")
         raise HTTPException(

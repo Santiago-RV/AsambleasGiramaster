@@ -392,6 +392,7 @@ export default function AppAdmin() {
         str_description: data.str_description || '',
         str_meeting_type: data.str_meeting_type,
         bln_allow_delegates: data.bln_allow_delegates,
+        bln_cloud_recording: meetingMode === 'virtual' && data.bln_cloud_recording,
         dat_schedule_date: data.dat_schedule_start,
       };
       MeetingService.updateMeeting(meetingId, updateData)
@@ -426,6 +427,7 @@ export default function AppAdmin() {
         str_description: data.str_description || '',
         str_meeting_type: data.str_meeting_type,
         bln_allow_delegates: data.bln_allow_delegates,
+        bln_cloud_recording: meetingMode === 'virtual' && data.bln_cloud_recording,
         int_estimated_duration: 0,
         dat_schedule_date: data.dat_schedule_start,
         str_modality: meetingMode,
@@ -502,6 +504,16 @@ export default function AppAdmin() {
       return;
     }
 
+    // La pestaña se abre YA, dentro del gesto del clic: un window.open después de
+    // los await (startMeeting + start_url de Zoom) pierde la activación del usuario
+    // y Safari/iOS (y Chrome si Zoom tarda >5s) lo bloquean como popup sin aviso.
+    const zoomWindow = window.open('', '_blank');
+    if (zoomWindow) {
+      zoomWindow.document.title = 'Abriendo Zoom...';
+      zoomWindow.document.body.innerHTML =
+        '<p style="font-family:sans-serif;padding:24px">Abriendo la reunión en Zoom...</p>';
+    }
+
     try {
       await MeetingService.startMeeting(meeting.id);
       queryClient.invalidateQueries({ queryKey: ['meetings', residentialUnitId] });
@@ -519,8 +531,21 @@ export default function AppAdmin() {
         console.warn('⚠️ No se pudo obtener start_url fresco, usando el almacenado:', startUrlError);
       }
 
-      window.open(url, '_blank', 'noopener,noreferrer');
+      if (zoomWindow && !zoomWindow.closed) {
+        zoomWindow.opener = null;
+        zoomWindow.location.href = url;
+      } else {
+        // Popup bloqueado: ofrecer el link para abrirlo con un clic directo
+        Swal.fire({
+          icon: 'info',
+          title: 'Abrir reunión en Zoom',
+          html: `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600">Haz clic aquí para iniciar la reunión</a>`,
+          showConfirmButton: false,
+          showCloseButton: true,
+        });
+      }
     } catch (error) {
+      zoomWindow?.close();
       Swal.fire({
         icon: 'error',
         title: 'Error al iniciar la reunion',
