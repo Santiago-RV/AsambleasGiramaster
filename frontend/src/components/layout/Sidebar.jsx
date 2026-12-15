@@ -98,7 +98,7 @@ const Sidebar = ({
 										handleClick(item.id);
 									}
 								}}
-								className={`w-full flex items-center justify-between px-6 py-4 text-gray-300 border-l-4 transition-all duration-300 cursor-pointer hover:bg-white/10 hover:text-white ${
+								className={`w-full flex items-center justify-between px-6 py-4 text-left text-gray-300 border-l-4 transition-all duration-300 cursor-pointer hover:bg-white/10 hover:text-white ${
 									active
 										? 'bg-white/10 text-white'
 										: 'border-transparent'
@@ -108,7 +108,7 @@ const Sidebar = ({
 								}}
 							>
 								<div className="flex items-center gap-3">
-									{Icon && <Icon size={20} />}
+									{Icon && <Icon size={20} className="shrink-0" />}
 									<span className="font-medium">
 										{item.label}
 									</span>
@@ -167,7 +167,7 @@ const Sidebar = ({
 				<div className="p-6 border-t border-white/10 bg-black/20">
 					<div className="text-xs text-gray-400 text-center">
 						<p>© {new Date().getFullYear()} Giramaster</p>
-						<p className="mt-1">v1.1.0</p>
+						<p className="mt-1">v1.2.0</p>
 					</div>
 				</div>
 			)}

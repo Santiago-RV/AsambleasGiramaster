@@ -7,6 +7,7 @@ class PollResponseCreate(BaseModel):
     int_option_id: Optional[int] = Field(None, description="ID de la opción seleccionada (para single/multiple)")
     str_response_text: Optional[str] = Field(None, max_length=2000, description="Respuesta de texto (para tipo text)")
     dec_response_number: Optional[float] = Field(None, description="Respuesta numérica (para tipo numeric)")
+    int_option_ids: Optional[List[int]] = Field(None, description="Todas las opciones elegidas (tipo multiple): se guardan juntas o ninguna")
     bln_is_abstention: bool = Field(default=False, description="Es una abstención")
 
     @validator('int_option_id')

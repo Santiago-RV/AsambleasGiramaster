@@ -58,3 +58,8 @@ Makefile
 # Test directory
 test/
 tests/
+
+# Pruebas
+tests/
+pytest.ini
+requirements-dev.txt

@@ -32,6 +32,8 @@ export default function PresencialVotingPage() {
     const [currentTime, setCurrentTime] = useState(new Date());
     const [isLoading, setIsLoading] = useState(true);
     const [noPoll, setNoPoll] = useState(false);
+    const [loadError, setLoadError] = useState(false);
+    const [reloadKey, setReloadKey] = useState(0);
     const [countdown, setCountdown] = useState(null);
     const [delegationStatus, setDelegationStatus] = useState(null);
     const [hasVoted, setHasVoted] = useState(false);
@@ -66,7 +68,6 @@ export default function PresencialVotingPage() {
 
     useEffect(() => {
         const fetchData = async () => {
-            setIsLoading(true);
             try {
                 const meetingResponse =
                     await MeetingService.getMeetingById(meetingId);
@@ -95,6 +96,7 @@ export default function PresencialVotingPage() {
                     setPoll(null);
                     setNoPoll(true);
                 }
+                setLoadError(false);
 
                 // Verificar si el usuario cedió su poder en esta reunión
                 try {
@@ -109,15 +111,23 @@ export default function PresencialVotingPage() {
                     // Si falla la consulta de delegación, no bloquear
                 }
             } catch (error) {
+                // Un fallo de carga no significa que no haya encuesta: no cerrar la sesión
                 console.error("Error cargando datos:", error);
-                setNoPoll(true);
+                setLoadError(true);
             } finally {
                 setIsLoading(false);
             }
         };
 
         fetchData();
-    }, [meetingId]);
+    }, [meetingId, reloadKey]);
+
+    // Reintento automático mientras la carga siga fallando
+    useEffect(() => {
+        if (!loadError) return;
+        const timer = setTimeout(() => setReloadKey((prev) => prev + 1), 5000);
+        return () => clearTimeout(timer);
+    }, [loadError, reloadKey]);
 
     // Countdown para redirigir si cedió el poder
     const hasDelegated = delegationStatus?.has_delegated ?? false;
@@ -305,12 +315,11 @@ export default function PresencialVotingPage() {
                     bln_is_abstention: false,
                 });
             } else {
-                for (const optionId of selectedOptions) {
-                    await PollService.vote(poll.id, {
-                        int_option_id: optionId,
-                        bln_is_abstention: false,
-                    });
-                }
+                await PollService.vote(poll.id, {
+                    int_option_id: selectedOptions[0],
+                    int_option_ids: selectedOptions,
+                    bln_is_abstention: false,
+                });
             }
             setHasVoted(true);
             setCountdown(5);
@@ -333,6 +342,30 @@ export default function PresencialVotingPage() {
                 <div className="text-center">
                     <Loader2 className="w-12 h-12 text-blue-600 animate-spin mx-auto" />
                     <p className="mt-4 text-gray-600">Cargando votación...</p>
+                </div>
+            </div>
+        );
+    }
+
+    if (loadError) {
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 px-4">
+                <div className="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full text-center">
+                    <div className="bg-amber-100 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6">
+                        <AlertCircle className="w-10 h-10 text-amber-600" />
+                    </div>
+                    <h1 className="text-2xl font-bold text-gray-800 mb-3">
+                        No se pudo cargar la votación
+                    </h1>
+                    <p className="text-gray-600 mb-6">
+                        Revisa tu conexión. Reintentaremos automáticamente en unos segundos.
+                    </p>
+                    <button
+                        onClick={() => setReloadKey((prev) => prev + 1)}
+                        className="px-6 py-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                    >
+                        Reintentar ahora
+                    </button>
                 </div>
             </div>
         );

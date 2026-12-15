@@ -211,7 +211,7 @@ export default function AppCopropietario() {
     }
 
     try {
-      await MeetingService.startMeeting(meeting.id);
+      // Solo el administrador inicia la reunión; el copropietario registra su ingreso
       try {
         await MeetingService.registerAttendance(meeting.id);
       } catch {

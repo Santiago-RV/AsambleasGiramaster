@@ -329,8 +329,21 @@ const ZoomMeetingContainer = ({
 			console.error('⚠️ Error al registrar salida (no crítico):', leaveError);
 		}
 
-		// Luego registrar la hora de finalización en segundo plano
-		// Esto evita que cualquier error (incluyendo 401) afecte la navegación
+		// Salir o perder la conexión NO finaliza la reunión: se pide confirmación.
+		// Si la página se redirige antes de responder, la reunión sigue abierta.
+		const { isConfirmed } = await Swal.fire({
+			icon: 'question',
+			title: '¿Finalizar la reunión para todos?',
+			text: 'Saliste de Zoom. Si fue una desconexión, elige "Mantener abierta".',
+			showCancelButton: true,
+			confirmButtonText: 'Finalizar reunión',
+			cancelButtonText: 'Mantener abierta',
+			confirmButtonColor: '#d33',
+			focusCancel: true,
+			allowOutsideClick: false,
+		});
+		if (!isConfirmed) return;
+
 		try {
 			console.log('📝 Registrando hora de finalización de la reunión en segundo plano...', {
 				meetingId: meetingData.id,

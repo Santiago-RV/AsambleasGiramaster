@@ -8,7 +8,7 @@ case "$SERVICE" in
         exec uvicorn app.main:app --host 0.0.0.0 --port 8000
         ;;
     celery)
-        exec celery -A app.celery_app worker -Q email_tasks -l info --concurrency=4
+        exec celery -A app.celery_app worker -Q email_tasks,celery -l info --concurrency=4
         ;;
     celery-beat)
         exec celery -A app.celery_app beat -l info --scheduler celery.beat:PersistentScheduler

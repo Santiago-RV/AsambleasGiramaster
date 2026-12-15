@@ -43,7 +43,8 @@ class MeetingResponse(BaseModel):
     int_meeting_leader_id: int
     int_zoom_meeting_id: Optional[int]  # Puede ser None si no se creó en Zoom
     str_zoom_join_url: Optional[str]  # Puede ser None si no se creó en Zoom
-    str_zoom_start_url: Optional[str]  # Puede ser None si no se creó en Zoom
+    # Enlace de anfitrión: nunca sale en las respuestas (se pide por /host-start-url)
+    str_zoom_start_url: Optional[str] = Field(None, exclude=True)
     str_zoom_password: Optional[str]
     int_zoom_account_id: Optional[int]
     str_modality: str

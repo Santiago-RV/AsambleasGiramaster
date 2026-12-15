@@ -46,7 +46,7 @@ dev:
 ## Celery
 celery:
 	@echo "$(GREEN)📨 Iniciando Celery worker...$(NC)"
-	$(PYTHON) -m celery -A app.celery_app worker -Q email_tasks -l info --concurrency=4
+	$(PYTHON) -m celery -A app.celery_app worker -Q email_tasks,celery -l info --concurrency=4
 
 celery-beat:
 	@echo "$(GREEN)⏰ Iniciando Celery beat...$(NC)"

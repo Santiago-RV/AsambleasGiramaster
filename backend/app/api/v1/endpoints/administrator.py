@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
 from app.auth.auth import get_current_user
+from app.auth.permissions import assert_meeting_admin, require_meeting_admin
 from app.schemas.responses_schema import SuccessResponse, ErrorResponse
 from app.schemas.meeting_invitation_schema import (
     BulkUploadResponse,
@@ -61,6 +62,8 @@ async def upload_invitations_excel(
                 detail="No tienes permisos para realizar esta acción"
             )
 
+        await assert_meeting_admin(db, user, meeting_id)
+
         # Validar tipo de archivo
         if not file.filename.endswith(('.xlsx', '.xls')):
             raise HTTPException(
@@ -94,6 +97,8 @@ async def upload_invitations_excel(
             data=response_data.dict()
         )
 
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -129,6 +134,8 @@ async def create_invitation(
                 detail="Usuario no autenticado"
             )
 
+        await assert_meeting_admin(db, user, invitation_data.int_meeting_id)
+
         invitation_service = MeetingInvitationService(db)
         invitation = await invitation_service.create_invitation(
             invitation_data=invitation_data,
@@ -142,6 +149,8 @@ async def create_invitation(
             data=MeetingInvitationResponse.from_orm(invitation).dict()
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise ServiceException(
             message=f"Error al crear la invitación: {str(e)}",
@@ -277,6 +286,7 @@ async def create_invitation(
 
 @router.get(
     "/meeting/{meeting_id}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Obtener invitaciones de una reunión",
@@ -418,6 +428,8 @@ async def create_batch_invitations(
                 detail="Usuario no autenticado"
             )
 
+        await assert_meeting_admin(db, user, invitation_data.int_meeting_id)
+
         invitation_service = MeetingInvitationService(db)
         results = await invitation_service.create_batch_invitations(
             meeting_id=invitation_data.int_meeting_id,
@@ -436,7 +448,7 @@ async def create_batch_invitations(
             data=results
         )
 
-    except ServiceException as e:
+    except (ServiceException, HTTPException) as e:
         raise e
     except Exception as e:
         logger.error(f"❌ Error al crear invitaciones batch: {str(e)}")
@@ -783,6 +795,7 @@ async def get_meeting_in_progress(
 
 @router.post(
     "/meeting/{meeting_id}/close-user-session/{user_id}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Cerrar sesión de usuario en reunión",
@@ -862,6 +875,7 @@ async def close_user_session(
 
 @router.post(
     "/meeting/{meeting_id}/mark-absent/{user_id}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Marcar usuario como ausente",
@@ -895,6 +909,7 @@ async def mark_user_absent(
 
 @router.post(
     "/meeting/{meeting_id}/unmark-absent/{user_id}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Quitar marca de ausente",
@@ -942,6 +957,7 @@ async def unmark_user_absent(
 
 @router.get(
     "/meetings/{meeting_id}/report/attendance",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     summary="Reporte de asistencia de una reunión",
     description="Obtiene el reporte de asistencia de una reunión específica"
@@ -1092,6 +1108,7 @@ async def get_attendance_report(
 
 @router.get(
     "/meetings/{meeting_id}/report/quorum",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     summary="Reporte de quórum de una reunión",
     description="Obtiene el análisis de quórum de una reunión específica"
@@ -1213,6 +1230,7 @@ async def get_quorum_report(
 
 @router.get(
     "/meetings/{meeting_id}/report/polls",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     summary="Reporte de votaciones de una reunión",
     description="Obtiene el reporte de votaciones de una reunión específica"
@@ -1521,6 +1539,7 @@ async def get_polls_report(
 
 @router.get(
     "/meetings/{meeting_id}/report/delegations",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     summary="Reporte de poderes de una reunión",
     description="Obtiene el reporte de poderes/delegaciones de una reunión específica"
@@ -1661,6 +1680,7 @@ async def get_delegations_report(
 
 @router.post(
     "/meeting/{meeting_id}/llamado/{numero}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Registrar llamado de asistencia",
@@ -1719,6 +1739,7 @@ async def registrar_llamado(
 
 @router.get(
     "/meeting/{meeting_id}/llamado/{numero}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Obtener datos de un llamado",
@@ -1769,6 +1790,7 @@ async def get_llamado(
 
 @router.get(
     "/meeting/{meeting_id}/llamados",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Obtener todos los llamados de una reunión",

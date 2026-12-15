@@ -960,9 +960,9 @@ class MeetingService:
                 MeetingModel.int_id_residential_unit == residential_unit_id,
                 MeetingModel.str_status == "En Curso",
                 MeetingModel.str_modality == "presencial"
-            )
+            ).order_by(MeetingModel.dat_actual_start_time.desc(), MeetingModel.id.desc())
             meeting_result = await self.db.execute(meeting_query)
-            active_meeting = meeting_result.scalar_one_or_none()
+            active_meeting = meeting_result.scalars().first()
             
             if not active_meeting:
                 logger.info(f"QR Attendance: No hay reunion presencial activa para unidad {residential_unit_id}")
@@ -1066,7 +1066,9 @@ class MeetingService:
                 details={"original_error": str(e)}
             )
 
-    async def auto_register_attendance_on_login(self, user_id: int) -> Optional[dict]:
+    async def auto_register_attendance_on_login(
+        self, user_id: int, preferred_meeting_id: Optional[int] = None
+    ) -> Optional[dict]:
         """
         Registra automaticamente la asistencia de un usuario al hacer auto-login via QR,
         si existe una reunion presencial "En Curso" en su unidad residencial.
@@ -1084,31 +1086,33 @@ class MeetingService:
             dict con info de la reunion y asistencia si se registro, None si no aplica
         """
         try:
-            # 1. Obtener la unidad residencial del usuario
-            user_unit_query = select(UserResidentialUnitModel).where(
-                UserResidentialUnitModel.int_user_id == user_id
+            # 1 y 2. Reunion "En Curso" en alguna unidad del usuario. Puede haber varias:
+            # primero la del enlace y, si no, la iniciada mas recientemente
+            meeting_query = (
+                select(MeetingModel, UserResidentialUnitModel)
+                .join(
+                    UserResidentialUnitModel,
+                    UserResidentialUnitModel.int_residential_unit_id == MeetingModel.int_id_residential_unit,
+                )
+                .where(
+                    UserResidentialUnitModel.int_user_id == user_id,
+                    MeetingModel.str_status == "En Curso",
+                    MeetingModel.str_modality.in_(["presencial", "virtual"])
+                )
+                .order_by(
+                    (MeetingModel.id == preferred_meeting_id).desc(),
+                    MeetingModel.dat_actual_start_time.desc(),
+                    MeetingModel.id.desc(),
+                )
+                .limit(1)
             )
-            user_unit_result = await self.db.execute(user_unit_query)
-            user_unit = user_unit_result.scalar_one_or_none()
-            
-            if not user_unit:
-                logger.debug(f"Auto-attendance: Usuario {user_id} no tiene unidad residencial asignada")
+            row = (await self.db.execute(meeting_query)).first()
+
+            if not row:
+                logger.debug(f"Auto-attendance: No hay reunion activa para el usuario {user_id}")
                 return None
-            
-            residential_unit_id = user_unit.int_residential_unit_id
-            
-            # 2. Buscar reunion presencial "En Curso" para esa unidad residencial
-            meeting_query = select(MeetingModel).where(
-                MeetingModel.int_id_residential_unit == residential_unit_id,
-                MeetingModel.str_status == "En Curso",
-                MeetingModel.str_modality.in_(["presencial", "virtual"])
-            )
-            meeting_result = await self.db.execute(meeting_query)
-            active_meeting = meeting_result.scalar_one_or_none()
-            
-            if not active_meeting:
-                logger.debug(f"Auto-attendance: No hay reunion presencial activa para unidad {residential_unit_id}")
-                return None
+
+            active_meeting, user_unit = row
             
             # 3. Verificar si el usuario ya tiene invitacion para esta reunion
             invitation_query = select(MeetingInvitationModel).where(

@@ -5,7 +5,7 @@ from urllib.parse import quote
 class Settings(BaseSettings):
   # COnfiguracion Basica
   PROJECT_NAME: str = "GIRAMASTER"
-  VERSION: str = "1.1.0"
+  VERSION: str = "1.2.0"
   ENVIRONMENT: str = "development"
   HOST: str = "0.0.0.0"
   PORT: int = 8000

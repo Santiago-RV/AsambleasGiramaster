@@ -1,5 +1,6 @@
+from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, text
+from sqlalchemy import select, func, and_, text, or_
 from sqlalchemy.orm import selectinload
 from typing import List, Optional
 from datetime import datetime, timedelta
@@ -311,25 +312,9 @@ class PollService:
 
         # Verificar que el usuario esté presente en la reunión (presencial o virtual)
         if user_id and poll.int_meeting_id:
-            from app.models.meeting_attendance_model import MeetingAttendanceModel
             from app.models.meeting_invitation_model import MeetingInvitationModel
-            attendance_result = await self.db.execute(
-                select(MeetingAttendanceModel).where(
-                    and_(
-                        MeetingAttendanceModel.int_meeting_id == poll.int_meeting_id,
-                        MeetingAttendanceModel.int_user_id == user_id,
-                        MeetingAttendanceModel.bln_is_present == True
-                    )
-                ).limit(1)
-            )
-            attendance = attendance_result.scalar_one_or_none()
-            if not attendance:
-                raise BusinessLogicException(
-                    message="No puedes votar porque no estás registrado como presente en esta reunión.",
-                    error_code="USER_NOT_PRESENT"
-                )
-
-            # Verificar que el usuario no esté marcado como ausente
+            # La invitación es la fuente de asistencia: la marcan todas las vías
+            # de ingreso (usuario y contraseña, QR, enlace automático y delegación).
             invitation_result = await self.db.execute(
                 select(MeetingInvitationModel).where(
                     and_(
@@ -339,58 +324,117 @@ class PollService:
                 ).limit(1)
             )
             invitation = invitation_result.scalar_one_or_none()
-            if invitation and invitation.bln_marked_absent:
+            if not invitation or not invitation.bln_actually_attended:
+                raise BusinessLogicException(
+                    message="No puedes votar porque no estás registrado como presente en esta reunión.",
+                    error_code="USER_NOT_PRESENT"
+                )
+
+            # Verificar que el usuario no esté marcado como ausente
+            if invitation.bln_marked_absent:
                 raise BusinessLogicException(
                     message="No puedes votar porque estás marcado como ausente en esta reunión.",
                     error_code="USER_MARKED_ABSENT"
                 )
 
         # Verificar si ya votó (aplica para todos los tipos, incluidas anónimas)
-        if user_id:
-            if poll.str_poll_type == 'multiple':
-                # Para múltiple: permitir varias opciones, pero bloquear la misma opción dos veces
-                existing = await self._user_has_voted_option(poll_id, user_id, response_data.int_option_id)
-            else:
-                existing = await self._user_has_voted(poll_id, user_id)
-            if existing:
-                raise BusinessLogicException(
-                    message="Ya has votado en esta encuesta",
-                    error_code="ALREADY_VOTED"
+        # En tipo multiple llegan todas las opciones juntas; el resto es un solo voto
+        option_ids = [response_data.int_option_id]
+        if poll.str_poll_type == 'multiple' and not response_data.bln_is_abstention and response_data.int_option_ids:
+            option_ids = list(dict.fromkeys(response_data.int_option_ids))
+            max_selections = poll.int_max_selections or 1
+            if len(option_ids) > max_selections:
+                raise ValidationException(
+                    message=f"Solo puedes seleccionar hasta {max_selections} opciones",
+                    error_code="TOO_MANY_OPTIONS"
                 )
+        answers = [response_data.model_copy(update={"int_option_id": option_id}) for option_id in option_ids]
 
-        # Validar respuesta según tipo de encuesta
-        await self._validate_response(poll, response_data)
+        if user_id and await self._user_has_voted(poll_id, user_id):
+            raise BusinessLogicException(
+                message="Ya has votado en esta encuesta",
+                error_code="ALREADY_VOTED"
+            )
+
+        # Validar todas las respuestas antes de guardar alguna
+        for answer in answers:
+            await self._validate_response(poll, answer)
 
         # Obtener peso de votación del usuario (si está autenticado, sino 1.0)
         if user_id:
             voting_weight = await self._get_user_voting_weight(user_id, poll.int_meeting_id)
+            await self._assert_not_voted_by_delegate(poll, user_id)
+            voting_weight -= await self._weight_of_delegators_who_voted(poll, user_id)
         else:
             # Para votos anónimos sin autenticación, peso por defecto
             voting_weight = 1.0
 
-        # Crear respuesta
-        db_response = PollResponseModel(
-            int_poll_id=poll_id,
-            int_user_id=user_id,
-            int_option_id=response_data.int_option_id,
-            str_response_text=response_data.str_response_text,
-            dec_response_number=response_data.dec_response_number,
-            dec_voting_weight=voting_weight,
-            bln_is_abstention=response_data.bln_is_abstention,
-            dat_response_at=colombia_now(),
-            str_ip_address=ip_address,
-            str_user_agent=user_agent
-        )
+        responded_at = colombia_now()
+        db_responses = [
+            PollResponseModel(
+                int_poll_id=poll_id,
+                int_user_id=user_id,
+                int_option_id=answer.int_option_id,
+                str_response_text=answer.str_response_text,
+                dec_response_number=answer.dec_response_number,
+                dec_voting_weight=voting_weight,
+                bln_is_abstention=answer.bln_is_abstention,
+                dat_response_at=responded_at,
+                str_ip_address=ip_address,
+                str_user_agent=user_agent
+            )
+            for answer in answers
+        ]
 
-        self.db.add(db_response)
+        self.db.add_all(db_responses)
         await self.db.commit()
-        await self.db.refresh(db_response)
+        for db_response in db_responses:
+            await self.db.refresh(db_response)
 
-        # Actualizar estadísticas de la opción
-        if response_data.int_option_id and not response_data.bln_is_abstention:
-            await self._update_option_stats(response_data.int_option_id, voting_weight)
+        # Actualizar estadísticas de cada opción
+        for answer in answers:
+            if answer.int_option_id and not answer.bln_is_abstention:
+                await self._update_option_stats(answer.int_option_id, voting_weight)
 
-        return db_response
+        return db_responses[0]
+
+    async def _assert_not_voted_by_delegate(self, poll: PollModel, user_id: int):
+        """Tras revocar un poder, no se vota de nuevo en lo que el apoderado ya votó por el usuario."""
+        from app.models.delegation_history_model import DelegationHistoryModel as History
+
+        result = await self.db.execute(
+            select(History.id)
+            .join(PollResponseModel, and_(
+                PollResponseModel.int_poll_id == poll.id,
+                PollResponseModel.int_user_id == History.int_delegate_user_id,
+                PollResponseModel.dat_response_at >= History.dat_delegated_at,
+                PollResponseModel.dat_response_at <= History.dat_revoked_at,
+            ))
+            .where(and_(
+                History.int_meeting_id == poll.int_meeting_id,
+                History.int_delegator_user_id == user_id,
+            ))
+            .limit(1)
+        )
+        if result.scalar_one_or_none() is not None:
+            raise BusinessLogicException(
+                message="Tu apoderado ya votó por ti en esta encuesta",
+                error_code="ALREADY_VOTED"
+            )
+
+    async def _weight_of_delegators_who_voted(self, poll: PollModel, user_id: int) -> float:
+        """Peso de quienes cedieron su poder al usuario pero ya habían votado antes de cederlo."""
+        from app.models.meeting_invitation_model import MeetingInvitationModel as Invitation
+
+        voted = select(PollResponseModel.int_user_id).where(PollResponseModel.int_poll_id == poll.id)
+        result = await self.db.execute(
+            select(func.sum(Invitation.dec_quorum_base)).where(and_(
+                Invitation.int_meeting_id == poll.int_meeting_id,
+                Invitation.int_delegated_id == user_id,
+                Invitation.int_user_id.in_(voted),
+            ))
+        )
+        return float(result.scalar() or 0)
 
     async def _user_has_voted(self, poll_id: int, user_id: int) -> bool:
         """Verifica si el usuario ya votó en la encuesta (cualquier opción)"""
@@ -685,6 +729,10 @@ class PollService:
                         DelegationHistoryModel.int_delegator_user_id == delegante_id,
                         DelegationHistoryModel.int_delegate_user_id == delegado_id,
                         DelegationHistoryModel.dat_delegated_at <= primer_voto_delegado_at,
+                        or_(
+                            DelegationHistoryModel.dat_revoked_at.is_(None),
+                            DelegationHistoryModel.dat_revoked_at >= primer_voto_delegado_at,
+                        ),
                     )
                 )
             )
@@ -695,18 +743,20 @@ class PollService:
                 )
                 continue
 
-            # 4. Registrar voto(s) del delegante copiando las opciones del delegado
-            # Para encuestas múltiples puede haber varias filas; para single/text/numeric solo una
-            # Distribuimos el peso equitativamente entre las opciones copiadas
-            peso_por_opcion = peso_delegante / len(votos_reales) if votos_reales else 0
+            # 4. Registrar voto(s) del delegante copiando las opciones del delegado.
+            # El delegado votó con el peso de ambos: el del delegante se le resta aquí
+            # para que quede en la fila del delegante y no se cuente dos veces.
             for voto_delegado in votos_reales:
+                voto_delegado.dec_voting_weight = max(
+                    voto_delegado.dec_voting_weight - delegante_inv.dec_quorum_base, Decimal("0")
+                )
                 voto_delegante = PollResponseModel(
                     int_poll_id=poll_id,
                     int_user_id=delegante_id,
                     int_option_id=voto_delegado.int_option_id,
                     str_response_text=voto_delegado.str_response_text,
                     dec_response_number=voto_delegado.dec_response_number,
-                    dec_voting_weight=peso_por_opcion,
+                    dec_voting_weight=peso_delegante,
                     bln_is_abstention=False,
                     dat_response_at=colombia_now(),
                     str_ip_address="delegation",
@@ -714,10 +764,7 @@ class PollService:
                 )
                 self.db.add(voto_delegante)
 
-            # 5. NO actualizar estadísticas de la opción aquí:
-            # el delegado ya votó con dec_voting_weight que incluye el peso delegado,
-            # por lo tanto _update_option_stats ya fue llamado con el total correcto.
-            # Llamarlo de nuevo con peso_delegante causaría doble conteo.
+            # Las estadísticas de cada opción no cambian: la suma de las filas es la misma
 
             votos_registrados += len(votos_reales)
             logger.info(

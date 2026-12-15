@@ -3,7 +3,6 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 from typing import Optional
-from jose import jwt, JWTError
 import asyncio
 import redis.asyncio as aioredis
 from app.core.config import settings
@@ -18,6 +17,10 @@ from app.services.residential_unit_service import ResidentialUnitService
 from app.schemas.resident_update_schema import ResidentUpdate
 from app.core.exceptions import ResourceNotFoundException
 from app.auth.auth import get_current_user
+from app.auth.permissions import (
+    ADMIN, SUPER_ADMIN, admin_unit_ids, assert_unit_admin, authorize_stream, get_actor,
+    require_resident_admin, require_unit_admin, require_super_admin, require_residential_unit_admin,
+)
 from app.services.user_service import UserService
 from app.celery_app import celery_app
 
@@ -37,12 +40,18 @@ sse_router = APIRouter()
     description="Obtiene todas las unidades residenciales"
 )
 async def get_residential_units(
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    actor=Depends(get_actor),
 ):
     """Obtiene todas las unidades residenciales"""
+    if actor.int_id_rol not in (SUPER_ADMIN, ADMIN):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No tienes permisos")
     try:
         residential_unit_service = ResidentialUnitService(db)
         residential_units = await residential_unit_service.get_residential_units()
+        if actor.int_id_rol == ADMIN:
+            own = await admin_unit_ids(db, actor.id)
+            residential_units = [ru for ru in residential_units if ru.id in own]
 
         return SuccessResponse(
             success=True,
@@ -65,12 +74,17 @@ async def get_residential_units(
 )
 async def get_residential_unit_by_nit(
     nit: str,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    actor=Depends(get_actor),
 ):
     """Obtiene una unidad residencial por su NIT"""
     try:
         residential_unit_service = ResidentialUnitService(db)
         residential_unit = await residential_unit_service.get_residential_unit_by_nit(nit)
+        if residential_unit is not None:
+            await assert_unit_admin(db, actor, residential_unit.id)
+        elif actor.int_id_rol != SUPER_ADMIN:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No tienes permisos")
 
         return SuccessResponse(
             success=True,
@@ -78,6 +92,8 @@ async def get_residential_unit_by_nit(
             message="Unidad residencial obtenida correctamente",
             data=ResidentialUnitResponse.from_orm(residential_unit).dict()
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise ServiceException(
             message=f"Error al obtener la unidad residencial por NIT: {str(e)}",
@@ -86,6 +102,7 @@ async def get_residential_unit_by_nit(
 
 @router.post(
   "/create_unit",
+  dependencies=[Depends(require_super_admin)],
   response_model=SuccessResponse,
   status_code=status.HTTP_201_CREATED,
   summary="Crear una unidad residencial",
@@ -114,6 +131,7 @@ async def create_residential_unit(
 
 @router.put(
   "/units/{unit_id}",
+  dependencies=[Depends(require_super_admin)],
   response_model=SuccessResponse,
   status_code=status.HTTP_200_OK,
   summary="Actualizar una unidad residencial",
@@ -145,6 +163,7 @@ async def update_residential_unit(
 
 @router.get(
     "/units/{residential_unit_id}/residents",
+    dependencies=[Depends(require_residential_unit_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Obtener residentes de una unidad residencial",
@@ -173,6 +192,7 @@ async def get_residents_by_residential_unit(
 
 @router.get(
     "/available-users",
+    dependencies=[Depends(require_super_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Obtener usuarios disponibles para asignar",
@@ -204,6 +224,7 @@ async def get_available_users(
         
 @router.put(
     "/units/{unit_id}/residents/{user_id}",
+    dependencies=[Depends(require_resident_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Actualizar copropietario",
@@ -260,6 +281,7 @@ async def update_resident(
 
 @router.delete(
     "/units/{unit_id}/residents/{user_id}",
+    dependencies=[Depends(require_resident_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Eliminar copropietario",
@@ -312,6 +334,7 @@ async def delete_resident(
         
 @router.post(
     "/units/{unit_id}/residents",
+    dependencies=[Depends(require_unit_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Crear copropietario",
@@ -368,6 +391,7 @@ async def create_resident(
 
 @router.post(
     "/units/{unit_id}/residents/{user_id}/resend-credentials",
+    dependencies=[Depends(require_resident_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Reenviar credenciales por correo",
@@ -476,13 +500,7 @@ async def delete_residential_unit(
     tags=["Residentes SSE"],
 )
 async def residents_events(unit_id: int, token: str):
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        username = payload.get("sub")
-        if not username:
-            raise HTTPException(status_code=401, detail="Token inválido")
-    except JWTError:
-        raise HTTPException(status_code=401, detail="Token inválido o expirado")
+    username = await authorize_stream(token, assert_unit_admin, unit_id)
 
     async def event_generator():
         r = await aioredis.from_url(settings.REDIS_URL, decode_responses=True)
@@ -493,16 +511,11 @@ async def residents_events(unit_id: int, token: str):
         _log.getLogger(__name__).info(f"[SSE] '{username}' suscrito a {channel}")
         try:
             while True:
-                try:
-                    msg = await asyncio.wait_for(
-                        pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1),
-                        timeout=30.0,
-                    )
-                except asyncio.TimeoutError:
-                    yield ": heartbeat\n\n"
-                    continue
+                # Espera hasta 15 s; sin mensajes, envía un heartbeat para que
+                # los proxys no corten la conexión.
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15.0)
                 if msg is None:
-                    await asyncio.sleep(0.1)
+                    yield ": heartbeat\n\n"
                     continue
                 if msg["type"] == "message":
                     yield f"data: {msg['data']}\n\n"

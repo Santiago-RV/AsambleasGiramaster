@@ -4,13 +4,14 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8005/api/
 
 /**
  * Suscribe a eventos SSE de encuestas de una reunión.
- * Reemplaza el polling periódico: solo notifica cuando el admin inicia o finaliza una encuesta.
+ * Los eventos emitidos mientras no hay conexión se pierden, así que además avisa
+ * con { type: "resync" } cada vez que conecta y, mientras siga caída, cada 20 s.
  *
  * @param {Object} options
  * @param {number|null} options.meetingId - ID de la reunión a escuchar
  * @param {boolean} options.enabled - Si false, no conecta (ej: usuarios invitados)
- * @param {Function} options.onEvent - Callback(data) cuando llega un evento
- *   data tiene forma: { type: "poll_started" | "poll_ended", poll_id: number }
+ * @param {Function} options.onEvent - Callback(data) cuando hay que actualizar las encuestas
+ *   data tiene forma: { type: "poll_started" | "poll_ended" | "resync", poll_id?: number }
  * @returns {{ isConnected: boolean }}
  */
 export function useMeetingPollsSSE({ meetingId, enabled = true, onEvent }) {
@@ -21,27 +22,52 @@ export function useMeetingPollsSSE({ meetingId, enabled = true, onEvent }) {
   useEffect(() => {
     if (!enabled || !meetingId) return;
 
-    const token = localStorage.getItem('access_token');
-    if (!token) return;
+    let es = null;
+    const resync = () => onEventRef.current?.({ type: 'resync' });
 
-    const url = `${API_BASE_URL}/polls/meeting/${meetingId}/events?token=${encodeURIComponent(token)}`;
-    const es = new EventSource(url);
+    const connect = () => {
+      es?.close();
+      const token = localStorage.getItem('access_token');
+      if (!token) return;
 
-    es.onopen = () => setIsConnected(true);
-
-    es.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        onEventRef.current?.(data);
-      } catch {
-        // ignorar mensajes mal formados (ej: heartbeats con formato inesperado)
-      }
+      es = new EventSource(`${API_BASE_URL}/polls/meeting/${meetingId}/events?token=${encodeURIComponent(token)}`);
+      es.onopen = () => {
+        setIsConnected(true);
+        resync();
+      };
+      es.onmessage = (event) => {
+        try {
+          onEventRef.current?.(JSON.parse(event.data));
+        } catch {
+          // ignorar mensajes mal formados
+        }
+      };
+      es.onerror = () => setIsConnected(false);
     };
 
-    es.onerror = () => setIsConnected(false); // EventSource reconecta automáticamente
+    // Al volver a la pestaña o recuperar la red, la conexión puede estar muerta sin avisar
+    const recover = () => {
+      if (document.visibilityState !== 'visible') return;
+      connect();
+      resync();
+    };
+
+    // Respaldo: EventSource deja de reintentar si el servidor responde con error
+    const fallback = setInterval(() => {
+      if (es?.readyState === EventSource.OPEN) return;
+      resync();
+      if (!es || es.readyState === EventSource.CLOSED) connect();
+    }, 20000);
+
+    connect();
+    document.addEventListener('visibilitychange', recover);
+    window.addEventListener('online', recover);
 
     return () => {
-      es.close();
+      clearInterval(fallback);
+      document.removeEventListener('visibilitychange', recover);
+      window.removeEventListener('online', recover);
+      es?.close();
       setIsConnected(false);
     };
   }, [meetingId, enabled]);

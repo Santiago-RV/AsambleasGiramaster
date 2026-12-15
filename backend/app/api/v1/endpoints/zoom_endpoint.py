@@ -1,5 +1,8 @@
 from fastapi import APIRouter, Depends, status, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from app.auth.permissions import assert_meeting_admin
+from app.models.meeting_model import MeetingModel
 from app.schemas.responses_schema import SuccessResponse
 from app.schemas.zoom_schema import (
     ZoomSignatureRequest,
@@ -170,6 +173,22 @@ async def generate_zoom_signature(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Solo los administradores pueden unirse como anfitrión a una reunión."
         )
+
+    # Y solo de reuniones de su propia unidad
+    if request.role == 1:
+        number = "".join(ch for ch in str(request.meeting_number) if ch.isdigit())
+        result = await db.execute(
+            select(MeetingModel.id).where(MeetingModel.int_zoom_meeting_id == int(number or 0))
+        )
+        meeting_id = result.scalars().first()
+        if meeting_id is None:
+            if current_user.int_id_rol != 1:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="La reunión no pertenece a tu unidad."
+                )
+        else:
+            await assert_meeting_admin(db, current_user, meeting_id)
 
     try:
         # Si se especifica zoom_account_id, cargar credenciales de esa cuenta

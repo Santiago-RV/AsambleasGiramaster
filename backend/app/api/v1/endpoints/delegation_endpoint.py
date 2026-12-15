@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
 from app.auth.auth import get_current_user
+from app.auth.permissions import require_meeting_admin
 from app.core.database import get_db
 from app.schemas.responses_schema import SuccessResponse
 from app.schemas.delegation_schema import (
@@ -29,6 +30,7 @@ router = APIRouter()
 
 @router.post(
     "/meetings/{meeting_id}/delegations",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Crear delegación de poder",
@@ -105,6 +107,7 @@ async def create_delegation(
 
 @router.get(
     "/meetings/{meeting_id}/delegations",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Listar delegaciones activas",
@@ -153,6 +156,7 @@ async def get_meeting_delegations(
 
 @router.delete(
     "/meetings/{meeting_id}/delegations/{delegator_id}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Revocar delegación",

@@ -233,7 +233,7 @@ export default function VotingPage({ onNavigate }) {
 
     try {
       if (poll.str_poll_type === 'single') await voteMutation.mutateAsync({ pollId: poll.id, voteData: { int_option_id: selections[0], bln_is_abstention: false } });
-      else for (const optionId of selections) await voteMutation.mutateAsync({ pollId: poll.id, voteData: { int_option_id: optionId, bln_is_abstention: false } });
+      else await voteMutation.mutateAsync({ pollId: poll.id, voteData: { int_option_id: selections[0], int_option_ids: selections, bln_is_abstention: false } });
     } catch { /* Error manejado en onError */ }
   };
 

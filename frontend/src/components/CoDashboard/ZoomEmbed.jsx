@@ -373,9 +373,11 @@ const ZoomEmbed = ({
 			} else if (pollType === 'single') {
 				await PollService.vote(activePoll.id, { int_option_id: selectedOptions[0], bln_is_abstention: false });
 			} else {
-				for (const optionId of selectedOptions) {
-					await PollService.vote(activePoll.id, { int_option_id: optionId, bln_is_abstention: false });
-				}
+				await PollService.vote(activePoll.id, {
+					int_option_id: selectedOptions[0],
+					int_option_ids: selectedOptions,
+					bln_is_abstention: false,
+				});
 			}
 
 			await Promise.all([

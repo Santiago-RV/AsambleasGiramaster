@@ -1,0 +1,23 @@
+#!/bin/sh
+# Ejecuta las pruebas del backend y cancela el commit o push si alguna falla.
+# Activar una vez por clon:  git config core.hooksPath .githooks
+set -e
+cd "$(git rev-parse --show-toplevel)/backend"
+
+if [ ! -x .venv/bin/python ]; then
+  echo "Pruebas: falta backend/.venv (python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt)" >&2
+  exit 1
+fi
+
+docker compose --env-file .env -f ../docker-compose.dev.yml up -d --wait mysql-test redis >/dev/null 2>&1 || {
+  echo "Pruebas: no se pudo iniciar la base de pruebas; ¿está corriendo Docker?" >&2
+  exit 1
+}
+
+# git define GIT_DIR y similares dentro del hook; las pruebas no deben heredarlos
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+.venv/bin/python -m pytest -q -p no:cacheprovider || {
+  echo "Pruebas fallidas: operación cancelada." >&2
+  exit 1
+}

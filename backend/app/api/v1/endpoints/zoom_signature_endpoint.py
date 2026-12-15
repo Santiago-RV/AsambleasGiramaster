@@ -8,7 +8,7 @@ import base64
 import json
 
 from app.core.config import settings
-from app.auth.auth import get_current_user
+from app.auth.auth import get_current_user_obj
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -29,7 +29,7 @@ class SignatureRequest(BaseModel):
 )
 async def generate_zoom_signature(
     request: SignatureRequest,
-    current_user: str = Depends(get_current_user)
+    current_user=Depends(get_current_user_obj)
 ):
     """
     Genera una firma JWT para autenticar con el Zoom Meeting SDK.
@@ -44,6 +44,12 @@ async def generate_zoom_signature(
     Returns:
         Firma JWT y SDK Key
     """
+    if request.role == 1 and current_user.int_id_rol not in (1, 2):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo los administradores pueden unirse como anfitrión a una reunión."
+        )
+
     try:
         # Obtener credenciales de Zoom desde variables de entorno
         # NOTA: Estas son diferentes de las credenciales OAuth que ya tienes

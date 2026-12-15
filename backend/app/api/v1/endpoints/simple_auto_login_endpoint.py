@@ -165,29 +165,33 @@ async def auto_login_simple(
             f"username={user.str_username}, role={user.rol.str_name}"
         )
         
+        # Leer los datos del usuario antes: si la asistencia falla, su rollback expira el objeto
+        user_id, user_role_id = user.id, user.int_id_rol
+        username_db, role_name = user.str_username, user.rol.str_name
+        
         # Registro automatico de asistencia para copropietarios (rol 3) e invitados (rol 4)
         # Si hay una reunion presencial "En Curso" en su unidad residencial y tienen invitacion
         attendance_registered = None
-        if user.int_id_rol in (3, 4):
+        if user_role_id in (3, 4):
             try:
                 meeting_service = MeetingService(db)
-                attendance_registered = await meeting_service.auto_register_attendance_on_login(user.id)
+                attendance_registered = await meeting_service.auto_register_attendance_on_login(user_id, meeting_id)
                 if attendance_registered and attendance_registered.get("registered"):
                     if attendance_registered.get("already_registered"):
                         logger.info(
-                            f"Auto-attendance: Usuario {user.id} ya estaba registrado "
+                            f"Auto-attendance: Usuario {user_id} ya estaba registrado "
                             f"en reunion {attendance_registered.get('meeting_id')}"
                         )
                     else:
                         logger.info(
                             f"Auto-attendance: Asistencia registrada automaticamente "
-                            f"para usuario {user.id} en reunion {attendance_registered.get('meeting_id')}"
+                            f"para usuario {user_id} en reunion {attendance_registered.get('meeting_id')}"
                         )
             except Exception as e:
                 # No interrumpir el auto-login si falla el registro de asistencia
                 logger.warning(
                     f"Auto-attendance: Error al intentar registro automatico "
-                    f"para usuario {user.id}: {str(e)}"
+                    f"para usuario {user_id}: {str(e)}"
                 )
                 attendance_registered = None
         
@@ -195,9 +199,9 @@ async def auto_login_simple(
             "access_token": access_token,
             "token_type": "bearer",
             "user": {
-                "id": user.id,
-                "username": user.str_username,
-                "role": user.rol.str_name,
+                "id": user_id,
+                "username": username_db,
+                "role": role_name,
                 "name": full_name,
                 "email": email
             },

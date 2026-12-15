@@ -8,7 +8,7 @@ import Swal from 'sweetalert2';
 
 export default function MeetingPollsView({ meeting, onBack }) {
   const [showCreatePoll, setShowCreatePoll] = useState(false);
-  const [selectedPoll, setSelectedPoll] = useState(null);
+  const [selectedPollId, setSelectedPollId] = useState(null);
   const queryClient = useQueryClient();
 
   // Obtener encuestas de la reunión
@@ -17,6 +17,9 @@ export default function MeetingPollsView({ meeting, onBack }) {
     queryFn: async () => await PollService.getPollsByMeeting(meeting.id),
     refetchInterval: 5000,
   });
+
+  // El detalle sale de la lista (se refresca sola), no de una copia tomada al abrirlo
+  const selectedPoll = pollsData?.data?.find((poll) => poll.id === selectedPollId) ?? null;
 
   // Obtener estadísticas de una encuesta
   const { data: statsData, isLoading: isLoadingStats } = useQuery({
@@ -34,14 +37,6 @@ export default function MeetingPollsView({ meeting, onBack }) {
     },
     onSuccess: (response) => {
       console.log('✅ [MeetingPollsView] Encuesta iniciada exitosamente:', response);
-
-      if (selectedPoll) {
-        setSelectedPoll({
-          ...selectedPoll,
-          str_status: 'active',
-          dat_started_at: new Date().toISOString()
-        });
-      }
 
       queryClient.invalidateQueries({ queryKey: ['meeting-polls'] });
       queryClient.invalidateQueries({ queryKey: ['live-meetings'] });
@@ -75,14 +70,6 @@ export default function MeetingPollsView({ meeting, onBack }) {
     },
     onSuccess: (response) => {
       console.log('✅ [MeetingPollsView] Encuesta finalizada exitosamente:', response);
-
-      if (selectedPoll) {
-        setSelectedPoll({
-          ...selectedPoll,
-          str_status: 'closed',
-          dat_ended_at: new Date().toISOString()
-        });
-      }
 
       queryClient.invalidateQueries({ queryKey: ['meeting-polls'] });
       queryClient.invalidateQueries({ queryKey: ['live-meetings'] });
@@ -278,7 +265,7 @@ export default function MeetingPollsView({ meeting, onBack }) {
       <div className="space-y-6">
         <div className="bg-white rounded-xl shadow-md p-6">
           <button
-            onClick={() => setSelectedPoll(null)}
+            onClick={() => setSelectedPollId(null)}
             className="flex items-center gap-2 text-green-600 hover:text-green-700 font-semibold mb-4"
           >
             <ArrowLeft size={20} />
@@ -493,7 +480,7 @@ export default function MeetingPollsView({ meeting, onBack }) {
           {polls.map((poll) => (
             <div
               key={poll.id}
-              onClick={() => setSelectedPoll(poll)}
+              onClick={() => setSelectedPollId(poll.id)}
               className="bg-white rounded-xl shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer border border-gray-200 hover:border-green-400 overflow-hidden group"
             >
               <div className="p-6">

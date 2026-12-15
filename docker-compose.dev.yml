@@ -1,0 +1,63 @@
+# Base de datos y Redis locales de desarrollo.
+# Uso: docker compose --env-file backend/.env -f docker-compose.dev.yml up -d
+services:
+  mysql:
+    image: mariadb:10.11
+    container_name: giramaster-db
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${NAME_DB:?falta NAME_DB}
+      MARIADB_USER: ${USER_DB:?falta USER_DB}
+      MARIADB_PASSWORD: ${PASSWORD_DB:?falta PASSWORD_DB}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      TZ: America/Bogota
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - giramaster-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Base desechable para las pruebas (backend/tests): en memoria, sin datos reales
+  mysql-test:
+    image: mariadb:10.11
+    container_name: giramaster-db-test
+    environment:
+      MARIADB_DATABASE: db_giramaster_test
+      MARIADB_USER: pruebas
+      MARIADB_PASSWORD: pruebas
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      TZ: America/Bogota
+    ports:
+      - "127.0.0.1:3307:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: giramaster-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?falta REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - giramaster-redis-data:/data
+    healthcheck:
+      test: ["CMD", "sh", "-c", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  giramaster-db-data:
+  giramaster-redis-data:

@@ -7,6 +7,38 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14 (pendiente de despliegue)
+
+### Corregido
+
+- Pantalla en blanco al buscar en "Reunión en Curso" cuando Chrome traducía la página; listas superpuestas en pantallas pequeñas.
+- Residentes presentes que no podían votar.
+- Salir de Zoom finalizaba la reunión sin confirmación (super admin).
+- Permisos por rol y unidad en reuniones, delegaciones, copropietarios, códigos QR y acceso de anfitrión a Zoom.
+- El worker de Celery procesa también la cola `celery`.
+- Menú lateral: etiquetas alineadas a la izquierda.
+- Solo el administrador de la unidad inicia la reunión; el copropietario ya no lo hace al ingresar.
+- Controles de rol y unidad en unidades, residentes, reportes, llamados, ausentes, cierre de sesión, carga Excel e invitaciones por lote.
+- Canales en vivo (SSE) con autorización y heartbeat.
+- Usuarios deshabilitados y sesiones cerradas pierden el acceso, incluido el refresco del token.
+- Voto múltiple: las opciones se guardan en una sola operación y se respeta el máximo.
+- El detalle de encuesta del administrador ya no muestra un estado desactualizado.
+- Iniciar la reunión crea las invitaciones faltantes y ya no responde 500 cuando no había ninguna.
+- El copropietario vuelve a ver las encuestas abiertas tras perder la conexión.
+- Votación presencial: un error de red ya no cierra la sesión.
+- Encuestas con poderes: el peso cedido se contaba dos veces al cerrar la encuesta.
+- Ingreso por enlace automático o QR con dos reuniones en curso respondía error 500.
+- Encuestas numéricas: se perdían los decimales. **Aplicar `backend/migrations/add_decimals_to_poll_response_number.sql` antes de desplegar.**
+
+### Añadido
+
+- Botón "Finalizar reunión" en "Reunión en Curso".
+- Pantalla de recuperación ante errores de interfaz.
+- Pruebas de integración en `backend/tests/` (ejecutar antes de cada commit).
+- `docker-compose.dev.yml` para base de datos y Redis locales.
+
+## Desplegado en producción (posterior a 1.1.0, sin número de versión)
+
 ### Añadido
 
 #### 2026-10-19 - Grabación automática en la nube desde la creación de la reunión

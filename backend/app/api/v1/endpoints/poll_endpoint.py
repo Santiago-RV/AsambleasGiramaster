@@ -2,12 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional
-from jose import jwt, JWTError
 import json
 import asyncio
 import redis.asyncio as aioredis
 
 from app.auth.auth import get_current_user
+from app.auth.permissions import authorize_stream, assert_meeting_participant
 from app.core.database import get_db
 from app.core.config import settings
 from app.schemas.responses_schema import SuccessResponse
@@ -1014,13 +1014,7 @@ async def get_poll_votes(
     tags=["Polls SSE"],
 )
 async def meeting_poll_events(meeting_id: int, token: str):
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        username = payload.get("sub")
-        if not username:
-            raise HTTPException(status_code=401, detail="Token inválido")
-    except JWTError:
-        raise HTTPException(status_code=401, detail="Token inválido o expirado")
+    username = await authorize_stream(token, assert_meeting_participant, meeting_id)
 
     async def event_generator():
         r = await aioredis.from_url(settings.REDIS_URL, decode_responses=True)
@@ -1030,16 +1024,11 @@ async def meeting_poll_events(meeting_id: int, token: str):
         logger.info(f"[SSE] Usuario '{username}' suscrito a {channel}")
         try:
             while True:
-                try:
-                    msg = await asyncio.wait_for(
-                        pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1),
-                        timeout=30.0
-                    )
-                except asyncio.TimeoutError:
-                    yield ": heartbeat\n\n"
-                    continue
+                # Espera hasta 15 s; sin mensajes, envía un heartbeat para que
+                # los proxys no corten la conexión.
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15.0)
                 if msg is None:
-                    await asyncio.sleep(0.1)
+                    yield ": heartbeat\n\n"
                     continue
                 if msg["type"] == "message":
                     yield f"data: {msg['data']}\n\n"

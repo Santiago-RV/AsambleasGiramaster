@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.user_model import UserModel
+from app.models.user_session_model import UserSessionModel
 
 SECRET_KEY = settings.SECRET_KEY
 REFRESH_SECRET_KEY = settings.REFRESH_SECRET_KEY
@@ -90,55 +91,56 @@ def get_token_jti(token: str) -> str | None:
     except JWTError:
         return None
 
-def get_current_user(token: str = Depends(oauth2_scheme)):
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def is_session_closed(db: AsyncSession, jti: str | None) -> bool:
+    """
+    True solo si la sesión fue cerrada de forma explícita. Un token sin registro
+    de sesión se acepta: registrar la sesión en el login puede fallar sin bloquearlo.
+    """
+    if not jti:
+        return False
+    result = await db.execute(
+        select(UserSessionModel.is_active).where(UserSessionModel.token_jti == jti)
+    )
+    return result.scalars().first() is False
+
+
+async def authenticate(token: str, db: AsyncSession) -> UserModel:
+    """Valida el token, que el usuario siga habilitado y que su sesión no esté cerrada."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        usuario_id: str = payload.get("sub")
-        if usuario_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token inválido o sin usuario",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return usuario_id
     except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token inválido o expirado",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _unauthorized("Token inválido o expirado")
+
+    username = payload.get("sub")
+    if username is None:
+        raise _unauthorized("Token inválido o sin usuario")
+
+    result = await db.execute(select(UserModel).where(UserModel.str_username == username))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise _unauthorized("Usuario no encontrado en la base de datos")
+    if not user.bln_allow_entry:
+        raise _unauthorized("Usuario deshabilitado")
+    if await is_session_closed(db, payload.get("jti")):
+        raise _unauthorized("La sesión fue cerrada")
+    return user
+
+
+async def get_current_user(token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(get_db)) -> str:
+    """Nombre de usuario autenticado"""
+    return (await authenticate(token, db)).str_username
+
 
 async def get_current_user_obj(token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(get_db)):
     """
     Obtiene el objeto completo UserModel del usuario autenticado
     """
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        usuario_id = payload.get("sub")
-        
-        if usuario_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token inválido o sin usuario",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        
-        # Obtener el objeto UserModel
-        result = await db.execute(select(UserModel).where(UserModel.str_username == usuario_id))
-        user_obj = result.scalar_one_or_none()
-        
-        if not user_obj:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Usuario no encontrado en la base de datos",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        
-        return user_obj
-        
-    except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token inválido o expirado",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    return await authenticate(token, db)

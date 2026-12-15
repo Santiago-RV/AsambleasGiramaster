@@ -25,6 +25,7 @@ import os
 
 from app.core.database import get_db
 from app.auth.auth import get_current_user_obj
+from app.auth.permissions import assert_manages_users
 from app.models.user_model import UserModel
 from app.models.data_user_model import DataUserModel
 from app.models.user_residential_unit_model import UserResidentialUnitModel
@@ -232,6 +233,7 @@ async def generate_qr_simple(
     """
     try:
         _check_admin_permissions(current_user)
+        await assert_manages_users(db, current_user, [request.userId])
         
         # Obtener datos completos del usuario
         target_user, target_data_user, user_residential_unit, residential_unit = \
@@ -303,6 +305,7 @@ async def generate_enhanced_qr(
     """
     try:
         _check_admin_permissions(current_user)
+        await assert_manages_users(db, current_user, [request.userId])
         
         # Obtener datos completos del usuario
         target_user, target_data_user, user_residential_unit, residential_unit = \
@@ -388,6 +391,7 @@ async def send_enhanced_qr_email(
     """
     try:
         _check_admin_permissions(current_user)
+        await assert_manages_users(db, current_user, [request.userId])
         
         # Enviar a Celery de forma asíncrona
         celery_app.send_task(
@@ -444,6 +448,7 @@ async def generate_bulk_qr(
     """
     try:
         _check_admin_permissions(current_user)
+        await assert_manages_users(db, current_user, request.user_ids)
         
         # Obtener información de todos los usuarios
         result = await db.execute(
@@ -547,6 +552,7 @@ async def generate_qr_bulk_simple(
     """
     try:
         _check_admin_permissions(current_user)
+        await assert_manages_users(db, current_user, request.user_ids)
         
         # Validar número de usuarios
         if len(request.user_ids) > 500:

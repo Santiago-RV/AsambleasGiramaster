@@ -19,15 +19,18 @@ from app.schemas.meeting_attendance_schema import QRAttendanceRequest
 from app.services.meeting_service import MeetingService
 from app.services.email_service import EmailService
 from app.auth.auth import get_current_user
+from app.auth.permissions import (
+    get_actor, assert_unit_admin, assert_meeting_admin, authorize_stream, require_meeting_admin,
+)
 from app.services.user_service import UserService
 from app.celery_app import celery_app
 from app.core.config import settings
+from app.utils.timezone_utils import colombia_now
 import asyncio
 import json
 import redis.asyncio as aioredis
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
-from jose import JWTError, jwt
 
 logger = logging.getLogger(__name__)
 
@@ -184,8 +187,10 @@ async def get_meeting(
 async def create_meeting(
     meeting_data: MeetingCreateRequest,
     db: AsyncSession = Depends(get_db),
+    actor=Depends(get_actor),
 ):
     """Crea una nueva reunión de Zoom"""
+    await assert_unit_admin(db, actor, meeting_data.int_id_residential_unit)
     try:
         meeting_service = MeetingService(db)
         
@@ -225,6 +230,7 @@ async def create_meeting(
 
 @router.put(
     "/{meeting_id}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Actualizar una reunión",
@@ -270,6 +276,7 @@ async def update_meeting(
 
 @router.delete(
     "/{meeting_id}",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Eliminar una reunión",
@@ -333,6 +340,7 @@ async def delete_meeting(
 
 @router.post(
     "/{meeting_id}/start",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Iniciar una reunión y enviar invitaciones",
@@ -376,44 +384,31 @@ async def start_meeting(
         # 2. Obtener la unidad residencial de la reunión
         residential_unit_id = meeting.int_id_residential_unit
 
-        # 3. Verificar si ya existen invitaciones
-        existing_invitations_query = select(MeetingInvitationModel).where(
-            MeetingInvitationModel.int_meeting_id == meeting_id
-        )
-        result = await db.execute(existing_invitations_query)
-        existing_invitations = result.scalars().all()
-
-        if existing_invitations:
-            logger.info(f"⚠️ Ya existen {len(existing_invitations)} invitaciones para esta reunión")
-            return SuccessResponse(
-                success=True,
-                status_code=status.HTTP_200_OK,
-                message=f"Reunión iniciada. Ya existen {len(existing_invitations)} invitaciones.",
-                data=meeting_data
+        # 3. Invitaciones que ya existen
+        result = await db.execute(
+            select(MeetingInvitationModel.int_user_id).where(
+                MeetingInvitationModel.int_meeting_id == meeting_id
             )
+        )
+        invited_ids = set(result.scalars().all())
 
         # 4. Obtener copropietarios de la unidad residencial
-        coowners_query = select(UserResidentialUnitModel).where(
-            UserResidentialUnitModel.int_residential_unit_id == residential_unit_id
+        result = await db.execute(
+            select(UserResidentialUnitModel).where(
+                UserResidentialUnitModel.int_residential_unit_id == residential_unit_id
+            )
         )
-        result = await db.execute(coowners_query)
         coowners = result.scalars().all()
 
-        if not coowners:
-            logger.warning(f"⚠️ No hay copropietarios en la unidad residencial {residential_unit_id}")
-            return SuccessResponse(
-                success=True,
-                status_code=status.HTTP_200_OK,
-                message="Reunión iniciada pero no hay copropietarios para invitar",
-                data=meeting_data
-            )
-
-        # 5. Crear invitaciones automáticamente
+        # 5. Invitar a quienes falten
         invitations_created = 0
         for coowner in coowners:
+            if coowner.int_user_id in invited_ids:
+                continue
+            invited_ids.add(coowner.int_user_id)
             quorum_base = coowner.dec_default_voting_weight if coowner.dec_default_voting_weight is not None else Decimal('0.0')
 
-            invitation = MeetingInvitationModel(
+            db.add(MeetingInvitationModel(
                 int_meeting_id=meeting_id,
                 int_user_id=coowner.int_user_id,
                 dec_voting_weight=quorum_base,
@@ -421,19 +416,22 @@ async def start_meeting(
                 str_apartment_number=coowner.str_apartment_number,
                 str_invitation_status='sent',
                 str_response_status='pending',
-                bln_will_attend=False
-            )
-            db.add(invitation)
+                dat_sent_at=colombia_now(),
+                int_delivery_attemps=0,
+                bln_will_attend=False,
+                created_by=user.id,
+                updated_by=user.id
+            ))
             invitations_created += 1
 
-        await db.commit()
-
-        logger.info(f"✅ Se crearon {invitations_created} invitaciones automáticamente")
+        if invitations_created:
+            await db.commit()
+            logger.info(f"✅ Se crearon {invitations_created} invitaciones automáticamente")
 
         return SuccessResponse(
             success=True,
             status_code=status.HTTP_200_OK,
-            message=f"Reunión iniciada exitosamente. Se enviaron {invitations_created} invitaciones.",
+            message=f"Reunión iniciada. Se agregaron {invitations_created} invitaciones.",
             data=meeting_data
         )
         
@@ -451,6 +449,7 @@ async def start_meeting(
 
 @router.get(
     "/{meeting_id}/host-start-url",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Obtener start_url fresco para el anfitrión",
@@ -507,6 +506,7 @@ async def get_host_start_url(
 
 @router.post(
     "/{meeting_id}/end",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Finalizar una reunión",
@@ -620,6 +620,7 @@ async def register_leave(
 
 @router.post(
     "/{meeting_id}/send-invitations",
+    dependencies=[Depends(require_meeting_admin)],
     response_model=SuccessResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Enviar invitaciones por correo",
@@ -771,13 +772,7 @@ async def meeting_attendance_events(meeting_id: int, token: str):
     from sqlalchemy.orm import sessionmaker
     from app.models.meeting_invitation_model import MeetingInvitationModel
 
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        username = payload.get("sub")
-        if not username:
-            raise HTTPException(status_code=401, detail="Token inválido")
-    except JWTError:
-        raise HTTPException(status_code=401, detail="Token inválido o expirado")
+    await authorize_stream(token, assert_meeting_admin, meeting_id)
 
     async def event_generator():
         engine = create_async_engine(settings.ASYNC_DATABASE_URL, echo=False, pool_pre_ping=True)
@@ -808,16 +803,11 @@ async def meeting_attendance_events(meeting_id: int, token: str):
             yield f"data: {json.dumps({'type': 'initial_state', 'attendances': initial})}\n\n"
 
             while True:
-                try:
-                    msg = await asyncio.wait_for(
-                        pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1),
-                        timeout=30.0,
-                    )
-                except asyncio.TimeoutError:
-                    yield ": heartbeat\n\n"
-                    continue
+                # Espera hasta 15 s; sin mensajes, envía un heartbeat para que
+                # los proxys no corten la conexión.
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15.0)
                 if msg is None:
-                    await asyncio.sleep(0.1)
+                    yield ": heartbeat\n\n"
                     continue
                 if msg["type"] == "message":
                     yield f"data: {msg['data']}\n\n"

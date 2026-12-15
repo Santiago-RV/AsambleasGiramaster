@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axiosInstance from "../../services/api/axiosconfig";
-import { Users, Wifi, WifiOff, PieChart, LogOut, BarChart3, RefreshCw, Eye, Loader2, Bell, CheckCircle2, UserMinus, X, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { Users, Wifi, WifiOff, PieChart, LogOut, BarChart3, RefreshCw, Eye, Loader2, Bell, CheckCircle2, UserMinus, X, ChevronLeft, ChevronRight, Search, Square } from "lucide-react";
 import Swal from "sweetalert2";
 import PollDetailsModal from "./PollDetailsModal";
 import LlamadoModal from "./LlamadoModal";
 import AttendanceChart from "./AttendanceGraphics";
 import { registrarLlamado, getLlamado } from "../../services/api/ActiveMeetingService";
+import { MeetingService } from "../../services/api/MeetingService";
 
 const ReunionEnCursoTab = () => {
   const [refreshKey, setRefreshKey] = useState(0);
@@ -19,6 +20,8 @@ const ReunionEnCursoTab = () => {
   const [searchRegistrados, setSearchRegistrados] = useState('');
   const [searchNoRegistrados, setSearchNoRegistrados] = useState('');
   const [searchAusentes, setSearchAusentes] = useState('');
+  const [endingMeeting, setEndingMeeting] = useState(false);
+  const queryClient = useQueryClient();
   const ABSENT_PAGE_SIZE = 6;
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -29,6 +32,41 @@ const ReunionEnCursoTab = () => {
     },
     refetchInterval: 30000,
   });
+
+  const handleEndMeeting = async () => {
+    if (!data?.data?.meeting_id) return;
+
+    const result = await Swal.fire({
+      title: "¿Finalizar la reunión?",
+      text: "Se cerrará la asistencia y las encuestas para todos. La sala de Zoom se cierra aparte, desde Zoom.",
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#d33",
+      cancelButtonColor: "#6b7280",
+      confirmButtonText: "Sí, finalizar",
+      cancelButtonText: "Cancelar",
+      focusCancel: true,
+    });
+
+    if (!result.isConfirmed) return;
+
+    try {
+      setEndingMeeting(true);
+      await MeetingService.endMeeting(data.data.meeting_id);
+      queryClient.invalidateQueries({ queryKey: ["meetings"] });
+      setRefreshKey((k) => k + 1);
+      Swal.fire({
+        icon: "success",
+        title: "Reunión finalizada",
+        timer: 2000,
+        showConfirmButton: false,
+      });
+    } catch {
+      Swal.fire("Error", "No se pudo finalizar la reunión.", "error");
+    } finally {
+      setEndingMeeting(false);
+    }
+  };
 
   const handleRegistrarLlamado = async (numero) => {
     if (!data?.data?.meeting_id) return;
@@ -216,7 +254,7 @@ const ReunionEnCursoTab = () => {
   const quorumAbsentCoefficient = Math.max((meeting.total_quorum ?? 0) - quorumCoefficient, 0);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-88px)] md:h-[calc(100vh-104px)] overflow-hidden gap-3">
+    <div className="flex flex-col gap-3">
       {/* Header */}
       <div className="bg-blue-600 rounded-lg px-5 py-3 text-white shrink-0">
         <div className="flex items-center">
@@ -252,13 +290,22 @@ const ReunionEnCursoTab = () => {
             <RefreshCw size={18} />
           </button>
 
+          <button
+            onClick={handleEndMeeting}
+            disabled={endingMeeting}
+            className="ml-2 flex items-center gap-2 px-3 py-2 bg-red-600 rounded text-sm font-medium hover:bg-red-700 disabled:opacity-50"
+          >
+            {endingMeeting ? <Loader2 size={18} className="animate-spin" /> : <Square size={16} />}
+            Finalizar reunión
+          </button>
+
         </div>
       </div>
 
-      {/* Listas + gráfico — ocupa el espacio disponible */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 flex-1 min-h-0">
+      {/* Listas + gráfico — altura fija; cada lista tiene su propio scroll */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 shrink-0 lg:h-[32rem]">
         {/* Registrados */}
-        <div className="bg-white rounded-lg shadow p-4 flex flex-col min-h-0">
+        <div className="bg-white rounded-lg shadow p-4 flex flex-col h-[28rem] lg:h-auto min-h-0">
           <h3 className="text-base font-semibold mb-2 flex items-center gap-2 shrink-0">
             <Wifi size={18} className="text-green-500" />
             Registrados ({filteredRegistrados.length}{searchRegistrados ? ` de ${registeredUsers.length}` : ''})
@@ -376,7 +423,7 @@ const ReunionEnCursoTab = () => {
         </div>
 
         {/* No Registrados */}
-        <div className="bg-white rounded-lg shadow p-4 flex flex-col min-h-0">
+        <div className="bg-white rounded-lg shadow p-4 flex flex-col h-[28rem] lg:h-auto min-h-0">
           <h3 className="text-base font-semibold mb-2 flex items-center gap-2 shrink-0">
             <WifiOff size={18} className="text-red-500" />
             No Registrados ({filteredNoRegistrados.length}{searchNoRegistrados ? ` de ${disconnectedUsers.length}` : ''})

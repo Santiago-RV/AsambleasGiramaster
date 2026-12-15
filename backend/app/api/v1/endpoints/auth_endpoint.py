@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 from datetime import timedelta
 from app.utils.timezone_utils import colombia_now
-from app.auth.auth import create_access_token, create_refresh_token, verify_refresh_token, get_current_user, get_token_jti, ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS
+from app.auth.auth import create_access_token, create_refresh_token, verify_refresh_token, get_current_user, get_token_jti, is_session_closed, ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS
 from app.schemas.auth_token_schema import Token
 
 from app.schemas.responses_schema import SuccessResponse, ErrorResponse
@@ -112,7 +112,8 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
     
     refresh_token_expires = timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     refresh_token = create_refresh_token(
-        data={"sub": exists_user.str_username},
+        # "sid" liga el refresh a la sesión: si se cierra, ya no se puede renovar
+        data={"sub": exists_user.str_username, "sid": get_token_jti(access_token)},
         expires_delta=refresh_token_expires,
     )
     
@@ -312,6 +313,13 @@ async def refresh_token(request: Request, db: AsyncSession = Depends(get_db)):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Usuario no encontrado o inactivo",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if await is_session_closed(db, payload.get("sid")):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="La sesión fue cerrada",
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
